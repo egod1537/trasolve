@@ -131,7 +131,10 @@ export class TripCommandDispatcher {
     }
 
     try {
-      const next = this.normalizeTrip(candidate);
+      const next = this.normalizeTrip({
+        ...candidate,
+        updatedAt: current.trip.updatedAt,
+      });
       if (type === 'undo') {
         this.history.commitUndo(current.trip);
       } else {

@@ -2,18 +2,26 @@ import type { ReactNode } from 'react';
 import type { ChatResponse } from '@trasolve/shared';
 import { ChatMarkdown } from './ChatMarkdown';
 
+export type RenderChatAssistantActions = (
+  content: string,
+  context: string | undefined,
+  messageId: string,
+) => ReactNode;
+
 export function ChatAssistantBody({
   content,
   context,
+  messageId,
   placeRecommendations,
   renderActions,
 }: {
   content: string;
   context?: string;
+  messageId: string;
   placeRecommendations?: ChatResponse['placeRecommendations'];
-  renderActions?: (content: string, context?: string) => ReactNode;
+  renderActions?: RenderChatAssistantActions;
 }) {
-  const actions = renderActions?.(content, context);
+  const actions = renderActions?.(content, context, messageId);
   if (actions != null) {
     return actions;
   }

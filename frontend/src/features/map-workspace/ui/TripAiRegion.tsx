@@ -1,6 +1,7 @@
 import { isDebugMode } from '@/shared/config/debugMode';
 import type { TripPlanDiagnostic } from '../ai-command/TripCommandPlanDiagnostics';
 import { TripPlanSnapshot } from './TripPlanSnapshot';
+import { useTripAssistantDisposition } from './useTripAssistantDisposition';
 import { readRequestUserText } from '../ai-command/TripCommandPlanDestination';
 import { commandFingerprint } from '../command-console/commandFingerprint';
 import {
@@ -80,6 +81,7 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
         message.success ? [message.data] : [],
       ),
       context: JSON.stringify({
+        requestId: crypto.randomUUID(),
         userRequest,
         version: 1,
         selectedPlaceIds: selection,
@@ -101,17 +103,74 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
 }
 
 /** Only recognized structured responses replace the ordinary chat body. */
-export function renderTripAssistantActions(content: string, context?: string) {
-  if (readCommandProposal(content)) {
+function renderTripAssistantActions(
+  content: string,
+  context: string | undefined,
+  messageId: string,
+) {
+  const command = readCommandProposal(content);
+  const parsed = parseTripCommandPlanText(content);
+  if (command || parsed.success || parsed.error.kind === 'schema_invalid') {
     return (
-      <WorkspaceCommandAction content={content} requestContext={context} />
+      <TripAssistantAction
+        command={command}
+        content={content}
+        requestContext={context}
+        messageId={messageId}
+      />
     );
   }
-  const parsed = parseTripCommandPlanText(content);
-  if (parsed.success || parsed.error.kind === 'schema_invalid') {
-    return <TripPlanAction content={content} requestContext={context} />;
-  }
   return null;
+}
+
+function TripAssistantAction({
+  command,
+  content,
+  requestContext,
+  messageId,
+}: {
+  command: ReturnType<typeof readCommandProposal>;
+  content: string;
+  requestContext: string | undefined;
+  messageId: string;
+}) {
+  const trip = useTripData();
+  const L = useL();
+  const { disposition, finish } = useTripAssistantDisposition(
+    trip,
+    messageId,
+    content,
+    requestContext,
+  );
+  if (disposition === 'canceled') {
+    return (
+      <p role="status">{L('common:jobs.jOBSTATUSLABELS.text.canceled')}</p>
+    );
+  }
+  if (disposition === 'applied') {
+    return command ? (
+      <p role="status">{L('common:jobs.jOBSTATUSLABELS.text.done')}</p>
+    ) : (
+      <TripPlanSnapshot trip={trip} />
+    );
+  }
+  const actions = {
+    onApplied: () => finish('applied'),
+    onCancel: () => finish('canceled'),
+  };
+  return command ? (
+    <WorkspaceCommandAction
+      command={command}
+      requestContext={requestContext}
+      {...actions}
+    />
+  ) : (
+    <TripPlanAction
+      content={content}
+      requestContext={requestContext}
+      {...actions}
+    />
+  );
 }
 
 const SELECTION_CONTEXT_VERSION = 1;
@@ -189,9 +248,13 @@ function TripRecoveryNotice() {
 function TripPlanAction({
   content,
   requestContext,
+  onApplied,
+  onCancel,
 }: {
   content: string;
   requestContext: string | undefined;
+  onApplied: () => void;
+  onCancel: () => void;
 }) {
   const L = useL();
   const { trip, status, error: saveError } = useTripState();
@@ -224,7 +287,6 @@ function TripPlanAction({
   const userRequest = readRequestUserText(requestContext);
   const [busy, setBusy] = useState(false);
   const applyingRef = useRef(false);
-  const [closed, setClosed] = useState(false);
   const [executionError, setExecutionError] = useState<string | null>(null);
   // Owned by the controller so it survives card close/reopen and re-renders.
   const unconfirmed =
@@ -251,7 +313,7 @@ function TripPlanAction({
   useEffect(() => {
     // Re-run when busy flips back: a failed Apply replaces the Trip while it
     // is still busy, and its Preview must then be regenerated.
-    if (closed || busy || applyingRef.current || !parsed?.plan) {
+    if (busy || applyingRef.current || !parsed?.plan) {
       return;
     }
     const abort = new AbortController();
@@ -296,10 +358,7 @@ function TripPlanAction({
         }
       });
     return () => abort.abort();
-  }, [L, busy, closed, parsed, selectedPlaceIds, trip, userRequest]);
-  if (closed) {
-    return <TripPlanSnapshot trip={trip} />;
-  }
+  }, [L, busy, parsed, selectedPlaceIds, trip, userRequest]);
   const stale =
     prepared && serializeTripCommandPlanState(trip) !== prepared.baseState;
   const apply = async () => {
@@ -317,7 +376,7 @@ function TripPlanAction({
         { persist: true },
       );
       if (result.success) {
-        setClosed(true);
+        onApplied();
       } else {
         // The controller has already re-read the canonical Trip (or blocked
         // further Apply when it could not). A changed Trip regenerates the
@@ -360,7 +419,7 @@ function TripPlanAction({
       >
         {L('common:action.apply')}
       </button>
-      <button type="button" disabled={busy} onClick={() => setClosed(true)}>
+      <button type="button" disabled={busy} onClick={onCancel}>
         {L('common:action.cancel')}
       </button>
     </div>

@@ -42,7 +42,7 @@ function getPolylineScheduleRange(
   const fromMinute = parseClockMinutes(fromPlace?.time);
   const toMinute = parseClockMinutes(toPlace?.time);
   const stayMinutes =
-    fromPlace?.preferredDurationMinutes ?? fromPlace?.visitDurationMinutes ?? 0;
+    fromPlace?.visitDurationMinutes ?? fromPlace?.preferredDurationMinutes ?? 0;
   if (
     fromMinute === null ||
     toMinute === null ||

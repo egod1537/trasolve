@@ -22,10 +22,7 @@ import {
   adaptTripCommandPlanOperation,
   getTripCommandPlanResultKind,
 } from '@/features/map-workspace/ai-command/TripCommandPlanAdapter';
-import {
-  normalizeTripCommandPlanError,
-  TripCommandPlanError,
-} from '@/features/map-workspace/ai-command/TripCommandPlanError';
+import { normalizeTripCommandPlanError } from '@/features/map-workspace/ai-command/TripCommandPlanError';
 import { serializeTripCommandPlanState } from '@/features/map-workspace/ai-command/TripCommandPlanFingerprint';
 import {
   computeTripCommandPlanDiff,
@@ -36,7 +33,6 @@ import {
   type TripCommandPlanRisk,
 } from '@/features/map-workspace/ai-command/TripCommandPlanRisk';
 import {
-  resolveTripCommandPlanPlace,
   type TripCommandPlanResultBinding,
   type TripCommandPlanResultKind,
 } from '@/features/map-workspace/ai-command/TripCommandPlanResolver';
@@ -160,26 +156,6 @@ export async function prepareTripCommandPlan(
       TripCommandPlanResultBinding
     >();
     const commands: TripCommand[] = [];
-    // The schema keeps visit and preferred durations in sync, so any later
-    // different duration for the same resolved place would silently win.
-    const durationEdits = new Map<string, number>();
-    const claimDuration = (
-      placeId: string,
-      minutes: number,
-      stepId: TripCommandPlanStepId,
-    ) => {
-      const previous = durationEdits.get(placeId);
-      if (previous !== undefined && previous !== minutes) {
-        throw new TripCommandPlanError(
-          'unsafe_operation',
-          L(
-            'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.preparedTravelCommandCannotBeSafely',
-          ),
-          stepId,
-        );
-      }
-      durationEdits.set(placeId, minutes);
-    };
     let workingTrip = structuredClone(initialTrip);
 
     for (const [stepIndex, operation] of plan.operations.entries()) {
@@ -194,32 +170,6 @@ export async function prepareTripCommandPlan(
         stepIndex,
         stepId: operation.stepId,
       };
-      // One add operation can explicitly request incompatible simultaneous
-      // durations. Sequential edits retain the domain's last-wins behavior.
-      if (
-        operation.op === 'add_place' &&
-        operation.visitDurationMinutes !== undefined &&
-        operation.preferredDurationMinutes !== undefined &&
-        operation.visitDurationMinutes !== operation.preferredDurationMinutes
-      ) {
-        throw new TripCommandPlanError(
-          'unsafe_operation',
-          L(
-            'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.preparedTravelCommandCannotBeSafely',
-          ),
-          operation.stepId,
-        );
-      }
-      if (
-        operation.op === 'set_visit_duration' ||
-        operation.op === 'set_preferred_duration'
-      ) {
-        claimDuration(
-          resolveTripCommandPlanPlace(operation.place, context),
-          operation.minutes,
-          operation.stepId,
-        );
-      }
       const adapted = await adaptTripCommandPlanOperation(
         operation,
         context,
@@ -232,13 +182,6 @@ export async function prepareTripCommandPlan(
           }),
       );
       options.signal?.throwIfAborted();
-      if (operation.op === 'add_place' && adapted.result?.kind === 'place') {
-        const minutes =
-          operation.visitDurationMinutes ?? operation.preferredDurationMinutes;
-        if (minutes !== undefined) {
-          claimDuration(adapted.result.id, minutes, operation.stepId);
-        }
-      }
       for (const command of adapted.commands) {
         workingTrip = applyCommandForPreflight(workingTrip, command);
         commands.push(command);

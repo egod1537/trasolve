@@ -65,7 +65,7 @@ export async function runPersistedTripBatch(
     }
     saveAttempted = true;
     const saved = await context.repository.saveTrip(
-      context.tripId,
+      before.trip,
       createTripInput(staged.trip),
       controller.signal,
     );

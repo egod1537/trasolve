@@ -23,21 +23,25 @@ export class HttpTripRepository implements TripRepository {
     signal?: AbortSignal,
   ): Promise<Trip> {
     const stored = await trips.createTrip(input, signal);
-    this.cacheRevision(stored.trip.id, stored.revision);
+    this.cacheRevision(stored);
     return stored.trip;
   }
 
   public saveTrip(
-    id: string,
+    { id, updatedAt }: Pick<Trip, 'id' | 'updatedAt'>,
     input: TripInput,
     signal?: AbortSignal,
   ): Promise<Trip> {
     return this.serialize(id, async () => {
-      // Resolve the revision after earlier writes for this Trip have completed.
-      const revision = await this.resolveExpectedRevision(id, signal);
+      const base = this.revisions.get(id);
+      // A detail read can advance the cache independently of the editor.
+      if (!base || base.updatedAt !== updatedAt) {
+        const latest = await this.load(id, signal);
+        throw new TripRevisionConflictError(latest.trip);
+      }
       try {
-        const stored = await trips.saveTrip(id, revision, input, signal);
-        this.cacheRevision(id, stored.revision);
+        const stored = await trips.saveTrip(id, base.revision, input, signal);
+        this.cacheRevision(stored);
         return stored.trip;
       } catch (cause) {
         if (trips.isTripRevisionConflict(cause)) {
@@ -53,8 +57,8 @@ export class HttpTripRepository implements TripRepository {
       // A queued delete must use the revision returned by the preceding write.
       const revision = await this.resolveExpectedRevision(id, signal);
       try {
-        const deletedRevision = await trips.deleteTrip(id, revision, signal);
-        this.cacheRevision(id, deletedRevision);
+        await trips.deleteTrip(id, revision, signal);
+        this.revisions.delete(id);
       } catch (cause) {
         if (trips.isTripRevisionConflict(cause)) {
           await this.throwConflictWithLatest(id, signal, cause);
@@ -64,7 +68,10 @@ export class HttpTripRepository implements TripRepository {
     });
   }
 
-  private readonly revisions = new Map<string, string>();
+  private readonly revisions = new Map<
+    string,
+    { revision: string; updatedAt: string }
+  >();
   private readonly writes = new Map<string, Promise<unknown>>();
 
   private async load(
@@ -72,7 +79,7 @@ export class HttpTripRepository implements TripRepository {
     signal?: AbortSignal,
   ): Promise<trips.StoredTripHandle> {
     const stored = await trips.getTrip(id, signal);
-    this.cacheRevision(id, stored.revision);
+    this.cacheRevision(stored);
     return stored;
   }
 
@@ -80,16 +87,16 @@ export class HttpTripRepository implements TripRepository {
     id: string,
     signal?: AbortSignal,
   ): Promise<string> {
-    const revision = this.revisions.get(id);
+    const revision = this.revisions.get(id)?.revision;
     return revision
       ? Promise.resolve(revision)
       : this.load(id, signal).then((stored) => stored.revision);
   }
 
-  private cacheRevision(id: string, revision: string): void {
-    const current = this.revisions.get(id);
+  private cacheRevision({ trip, revision }: trips.StoredTripHandle): void {
+    const current = this.revisions.get(trip.id)?.revision;
     if (!current || compareRevisions(revision, current) >= 0) {
-      this.revisions.set(id, revision);
+      this.revisions.set(trip.id, { revision, updatedAt: trip.updatedAt });
     }
   }
 

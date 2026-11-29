@@ -5,7 +5,11 @@ import {
 } from '@/entities/trip';
 import type { TripStore } from '../store/TripStore';
 import { L } from '@/shared/i18n';
-export type PendingSave = { controller: AbortController; revision: number };
+export type PendingSave = {
+  controller: AbortController;
+  revision: number;
+  baseUpdatedAt: string;
+};
 type SaveContext = {
   repository: TripRepository;
   store: TripStore;
@@ -24,7 +28,7 @@ export async function runTripSave(
 ): Promise<boolean> {
   try {
     const saved = await context.repository.saveTrip(
-      context.tripId,
+      { id: context.tripId, updatedAt: pending.baseUpdatedAt },
       input,
       pending.controller.signal,
     );

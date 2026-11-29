@@ -283,6 +283,7 @@ const LegacyMapAiPanel = forwardRef<MapAiPanelHandle, Props>(
                     className="trip-map-ai-message is-assistant"
                   >
                     <ChatAssistantBody
+                      messageId={message.id}
                       content={message.content}
                       context={message.requestContext}
                       renderActions={renderAssistantActions}

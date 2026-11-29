@@ -6,6 +6,7 @@ import type { TripCommandPlan } from '@trasolve/shared';
 import { getPlace, searchPlaces } from '@/shared/api/places';
 import { L } from '@/shared/i18n';
 import { TripCommandPlanError } from './TripCommandPlanError';
+import { classifyTripDayIntent } from './TripCommandPlanDayCount';
 import {
   normalizePlaceLabel,
   normalizeAdministrativeRegionLabel,
@@ -17,8 +18,14 @@ import {
 export function readExplicitTripRequest(
   text: string | undefined,
 ): { destination: string; days: number } | undefined {
+  const request = text
+    ?.trim()
+    .replace(
+      /^(?:현재\s*)?(?:(?:이|빈|새)\s+)?(?:여행|일정|지도)에(?:다가)?\s+/u,
+      '',
+    );
   const match = /^([^\n,;!?]+?)\s+(?:(\d+)\s*박\s*)?(\d+)\s*일(?:\s|$)/u.exec(
-    text?.trim() ?? '',
+    request ?? '',
   );
   if (!match) {
     return undefined;
@@ -52,7 +59,7 @@ export async function resolvePlanDestination(
   const explicit = readExplicitTripRequest(userRequest);
   const newDays = plan.operations.filter((op) => op.op === 'add_day').length;
   if (!explicit) {
-    if (newDays) {
+    if (newDays && classifyTripDayIntent(userRequest).kind === 'TOTAL_PLAN') {
       reportTripPlanDiagnostic(onDiagnostic, {
         stage: 'destination',
         outcome: 'rejected',
@@ -86,18 +93,7 @@ export async function resolvePlanDestination(
       continue;
     }
     const source = op.source;
-    if (
-      (source.countryCode && source.countryCode !== destination.countryCode) ||
-      (source.locality &&
-        !destination.localityAliases.some(
-          (alias) =>
-            normalizeAdministrativeRegionLabel(alias, destination.kind) ===
-            normalizeAdministrativeRegionLabel(
-              source.locality!,
-              destination.kind,
-            ),
-        ))
-    ) {
+    if (source.countryCode && source.countryCode !== destination.countryCode) {
       reportTripPlanDiagnostic(onDiagnostic, {
         stage: 'destination',
         outcome: 'rejected',

@@ -2,31 +2,33 @@ import type {
   PlaceDetails,
   TripCommandPlanAddPlaceSource,
 } from '@trasolve/shared';
-// Reused from the independently verified W10 matcher: Unicode and punctuation
-// normalization only; geographic or language equivalence is never invented.
-export const normalizePlaceLabel = (value: string): string =>
+const normalizePlaceText = (value: string): string =>
   value
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[\p{P}\p{Z}\s]+/gu, ' ')
-    .trim()
-    .split(' ')
-    .sort()
-    .join(' ');
+    .trim();
+
+export const normalizePlaceLabel = (value: string): string =>
+  normalizePlaceText(value).split(' ').sort().join(' ');
 /** Strip only a trailing administrative classifier, never infer a city alias. */
 export function normalizeAdministrativeRegionLabel(
   label: string,
   kind: 'city' | 'region',
 ): string {
-  const key = label
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\p{P}\p{Z}\s]+/gu, ' ')
-    .trim();
+  const key = normalizePlaceText(label);
   return kind === 'city'
-    ? key.replace(/(?:\s+city|市|시)$/u, '').trim()
+    ? key
+        .replace(
+          /(?:\s+(?:(?:special|metropolitan)\s+)?city|市|특별자치시|특별시|광역시|시)$/u,
+          '',
+        )
+        .trim()
     : key
-        .replace(/(?:\s+prefecture|\s+metropolis|都|府|県|도|부)$/u, '')
+        .replace(
+          /(?:\s+prefecture|\s+metropolis|\s+(?:(?:special|metropolitan)\s+)?city|都|府|県|특별자치시|특별시|광역시|특별자치도|도|부)$/u,
+          '',
+        )
         .trim();
 }
 
@@ -81,32 +83,102 @@ export function addressIncludesDestination(
   );
 }
 
-export function matchesPlaceName(
-  names: string[],
-  source: TripCommandPlanAddPlaceSource,
+export type PlaceNameMatch = 'qualified' | 'exact' | 'alias';
+
+export function matchPlaceName(
+  names: readonly string[],
+  source: Extract<TripCommandPlanAddPlaceSource, { kind: 'search' }>,
+  place: PlaceDetails,
   destination?: VerifiedDestination,
-): boolean {
-  if (source.kind !== 'search') {
-    return true;
+): PlaceNameMatch | undefined {
+  const geographicWords = placeAddressWords(place, destination?.aliases);
+  const labels = names.map(normalizePlaceLabel);
+  const query = normalizePlaceLabel(source.query);
+  const requestedName = source.name && normalizePlaceLabel(source.name);
+  if (!requestedName) {
+    return labels.some((label) =>
+      includesOnlyAddressQualifier(query, label, geographicWords),
+    )
+      ? 'qualified'
+      : undefined;
   }
-  const targets = [source.name, source.query].filter((n): n is string => !!n);
-  const stripRegion = (text: string): string => {
-    let words = normalizePlaceLabel(text).split(' ');
-    for (const alias of [...(destination?.aliases ?? [])].sort(
-      (a, b) => b.length - a.length,
-    )) {
-      const parts = normalizePlaceLabel(alias).split(' ');
-      if (parts.every((p) => words.includes(p))) {
-        words = words.filter((p) => !parts.includes(p));
-      }
+  const exact = labels.some((label) =>
+    includesOnlyAddressQualifier(requestedName, label, geographicWords),
+  );
+  const qualified = includesOnlyAddressQualifier(
+    query,
+    requestedName,
+    geographicWords,
+  );
+  if (exact && qualified) {
+    return 'qualified';
+  }
+  // A house number in the search must be supported by the candidate address.
+  if (!qualified && query.split(' ').some((word) => /^\d+$/u.test(word))) {
+    return undefined;
+  }
+  if (exact) {
+    return 'exact';
+  }
+  const alias = normalizePlaceText(source.name ?? '');
+  if (
+    qualified &&
+    alias.includes(' ') &&
+    names.some((name) => normalizePlaceText(name).endsWith(` ${alias}`))
+  ) {
+    return 'alias';
+  }
+  return undefined;
+}
+
+function includesOnlyAddressQualifier(
+  requested: string,
+  label: string,
+  geographicWords: ReadonlySet<string>,
+): boolean {
+  if (!label) {
+    return false;
+  }
+  const words = requested.split(' ');
+  for (const word of label.split(' ')) {
+    const index = words.indexOf(word);
+    if (index < 0) {
+      return false;
     }
-    return words.sort().join(' ');
-  };
-  return targets.some((target) =>
-    names.some(
-      (name) =>
-        normalizePlaceLabel(name) === normalizePlaceLabel(target) ||
-        (!!stripRegion(target) && stripRegion(name) === stripRegion(target)),
+    words.splice(index, 1);
+  }
+  return words.every((word) => geographicWords.has(word));
+}
+
+export function matchesPlaceLocality(
+  place: PlaceDetails,
+  locality: string,
+): boolean {
+  const label = normalizePlaceLabel(locality);
+  const addressWords = placeAddressWords(place);
+  return !!label && label.split(' ').every((word) => addressWords.has(word));
+}
+
+function placeAddressWords(
+  place: PlaceDetails,
+  aliases: readonly string[] = [],
+): ReadonlySet<string> {
+  return new Set(
+    [place.address ?? '', ...placeRegionLabels(place), ...aliases].flatMap(
+      (label) => normalizePlaceText(label).split(' '),
     ),
+  );
+}
+
+function placeRegionLabels(place: PlaceDetails): string[] {
+  return (
+    place.regions?.flatMap(({ kind, names }) =>
+      kind === 'country'
+        ? []
+        : names.flatMap((name) => [
+            name,
+            normalizeAdministrativeRegionLabel(name, kind),
+          ]),
+    ) ?? []
   );
 }

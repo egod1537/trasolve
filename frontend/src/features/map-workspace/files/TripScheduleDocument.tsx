@@ -5,7 +5,7 @@ import { formatPolylineMode } from '../lib/mapFormatters';
 import printCss from './trip-schedule-print.css?inline';
 
 function SchedulePlace({ place, index }: { place: TripPlace; index: number }) {
-  const duration = place.preferredDurationMinutes ?? place.visitDurationMinutes;
+  const duration = place.visitDurationMinutes ?? place.preferredDurationMinutes;
   const mapsUrl = new URL('https://www.google.com/maps/search/');
   mapsUrl.searchParams.set('api', '1');
   mapsUrl.searchParams.set(

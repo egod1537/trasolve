@@ -10,7 +10,6 @@ import { seoulDemoTrip } from '@/features/map-workspace/data/seoulDemoTrip';
 import { tripViewToInput, type Trip as TripView } from '@/entities/trip';
 import { HttpTripRepository } from '@/entities/trip';
 import type { TripRepository } from '@/entities/trip';
-import { selectTripById } from '@/features/map-workspace/model/selectors';
 import { type MapWorkspaceMode } from '@/features/map-workspace/model/mapWorkspaceMode';
 import '@/features/map-workspace/styles/trip-maps.css';
 import { useL, type Localize } from '@/shared/i18n';
@@ -43,7 +42,7 @@ type Props = {
 };
 
 type State = {
-  selectedTripId: string | null;
+  selectedTrip: Trip | null;
   sessionRevision: number;
   pickerOpen: boolean;
   trips: Trip[];
@@ -113,7 +112,7 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
     super(props);
     this.repository = new HttpTripRepository();
     this.state = {
-      selectedTripId: props.initialTripId,
+      selectedTrip: null,
       sessionRevision: 0,
       pickerOpen: props.initialTripId === null,
       trips: [],
@@ -132,6 +131,9 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
   public componentDidMount(): void {
     if (this.props.authenticationStatus === 'signed-in') {
       this.refreshTrips();
+      if (this.props.initialTripId) {
+        this.openTrip(this.props.initialTripId);
+      }
     }
   }
 
@@ -154,7 +156,7 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
       exampleTripId,
     } = this.props;
     const {
-      selectedTripId,
+      selectedTrip,
       sessionRevision,
       pickerOpen,
       trips,
@@ -164,7 +166,6 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
       lastAction,
       operationErrors,
     } = this.state;
-    const selectedTrip = selectTripById(trips, selectedTripId);
     const showPicker = pickerOpen || !selectedTrip;
     const pickerProps = {
       debugMode,
@@ -291,7 +292,7 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
 
   private readonly selectTrip = (selectedTrip: Trip): void => {
     this.setState((state) => ({
-      selectedTripId: selectedTrip.id,
+      selectedTrip,
       trips: [
         selectedTrip,
         ...state.trips.filter((trip) => trip.id !== selectedTrip.id),
@@ -358,8 +359,8 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
       (signal) => this.repository.deleteTrip(id, signal),
       () => {
         this.setState((state) => ({
-          selectedTripId:
-            state.selectedTripId === id ? null : state.selectedTripId,
+          selectedTrip:
+            state.selectedTrip?.id === id ? null : state.selectedTrip,
           pickerOpen: true,
         }));
         this.refreshTrips();

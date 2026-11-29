@@ -17,7 +17,7 @@ function betweenPlaceMinutes(places: readonly TripPlace[]): number | null {
     const start = clockMinutes(previous.time);
     const end = clockMinutes(places[index]!.time);
     const stay =
-      previous.preferredDurationMinutes ?? previous.visitDurationMinutes;
+      previous.visitDurationMinutes ?? previous.preferredDurationMinutes;
     if (
       start === null ||
       end === null ||

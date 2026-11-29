@@ -33,6 +33,7 @@ export function ReadonlyPlaceLayerItem({
   onOpenDetails: (id: string) => void;
 }) {
   const L = useL();
+  const duration = place.visitDurationMinutes ?? place.preferredDurationMinutes;
   const openDetails = () => onOpenDetails(place.id);
 
   return (
@@ -91,13 +92,10 @@ export function ReadonlyPlaceLayerItem({
                 <PinIcon />
               </span>
             )}
-            {place.preferredDurationMinutes !== undefined && (
+            {duration !== undefined && (
               <span className="trip-place-stay-duration">
                 {L('map:placeLayerItem.text.stay', {
-                  formatDurationMinutes: formatDurationMinutes(
-                    place.preferredDurationMinutes,
-                    L,
-                  ),
+                  formatDurationMinutes: formatDurationMinutes(duration, L),
                 })}
               </span>
             )}
@@ -107,9 +105,7 @@ export function ReadonlyPlaceLayerItem({
           )}
           <PlaceTimeTimeline
             time={place.time}
-            visitDurationMinutes={
-              place.preferredDurationMinutes ?? place.visitDurationMinutes
-            }
+            visitDurationMinutes={duration}
             openingHours={place.openingHours}
             variant="compact"
           />

@@ -68,7 +68,6 @@ export function getComparisonPlaces(
         order,
         time: stop.time,
         visitDurationMinutes: duration,
-        preferredDurationMinutes: duration,
       },
     ];
   });

@@ -31,11 +31,11 @@ export function commandAiInstructions(
   allowPlan = true,
 ): string[] {
   const messages = [
-    'The workspace command registry is shared with the user command console. To propose one operation, return ONLY JSON: {"kind":"workspace_command","command":{"name":"place move","args":{"place":"exact ID or unique name","day":"exact day ID or 1-based ordinal","order":2}}}.',
-    'The client validates arguments and the current trip snapshot before the user applies a proposal. Never claim an operation has executed. Use read commands to request lookups; never invent place IDs or coordinates. No prefix such as > or / is used in the user console.',
     allowPlan
-      ? 'Use the existing TripCommandPlan format for multi-step edits.'
-      : 'This console supports one reviewed workspace command per answer. For multi-step requests propose the next command, then wait for the user to apply it and ask to continue.',
+      ? 'Use TripCommandPlan for every itinerary edit it supports, whether the request takes one operation or several. A single connection mode change uses set_polyline_mode. The workspace format is for actions outside TripCommandPlan.'
+      : 'In this console, propose one workspace_command per answer. Do not return a TripCommandPlan. For multi-step requests propose the next command, then wait for the user to apply it and ask to continue.',
+    'To propose a workspace command, return ONLY JSON: {"kind":"workspace_command","command":{"name":"find","args":{"query":"exact place name"}}}.',
+    'The client validates arguments and the current trip snapshot before the user applies a proposal. Never claim an operation has executed. Use read commands to request lookups; never invent place IDs or coordinates. No prefix such as > or / is used in the user console.',
   ];
   const catalog = workspaceCommandDefinitions.filter((d) => available(d.name));
   let part = 'Workspace command catalog:\n';

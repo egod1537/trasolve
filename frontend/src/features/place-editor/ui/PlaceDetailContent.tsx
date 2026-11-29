@@ -102,7 +102,7 @@ export function PlaceDetailContent(props: Props) {
           <PlaceTimeTimeline
             time={place.time}
             visitDurationMinutes={
-              place.preferredDurationMinutes ?? place.visitDurationMinutes
+              place.visitDurationMinutes ?? place.preferredDurationMinutes
             }
             openingHours={openingHours}
             variant="expanded"

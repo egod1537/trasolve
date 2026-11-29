@@ -22,7 +22,7 @@ export function classifyTripDayIntent(request: string | undefined): DayIntent {
   const text = request?.trim() ?? '';
   const additions = [
     ...text.matchAll(
-      /(?:하루|(\d+)\s*일(?!차)|Day\s*(\d+))\s*(?:을|를)?\s*(?:더\s*)?(?:추가|늘려|만들어)/giu,
+      /(?:하루|(\d+)\s*일(?!차)|(\d+)\s*일차|Day\s*(\d+)|(?:새(?:로운)?|빈)\s*(?:일차|날|레이어)(?:\s*(?:하나|한\s*개|1\s*개))?|일차\s*(?:하나|한\s*개|1\s*개))\s*(?:을|를)?\s*(?:(?:더|새로)\s*)?(?:추가|늘려|만들)/giu,
     ),
   ];
   const add = additions[0];
@@ -48,10 +48,6 @@ export function classifyTripDayIntent(request: string | undefined): DayIntent {
     /(?:\d+\s*일\s*(?:여행)?|(?:여행\s*)?(?:계획|일정))\s*[.!?]?\s*$/u.test(
       text,
     );
-  const content =
-    /(?:제목|이름|메모|방문|체류|시간|장소|관광지|\d+\s*일차|Day\s*\d+\s*에)/iu.test(
-      text,
-    ) && /(?:바꿔|변경|수정|추가|옮겨|이동|설정|삭제)/u.test(text);
   if (
     additions.length > 1 ||
     (duration && !validDuration) ||
@@ -61,7 +57,8 @@ export function classifyTripDayIntent(request: string | undefined): DayIntent {
   }
   if (add) {
     // An ordinal Day label denotes the next Day, not that many extra Days.
-    const added = add[2] ? 1 : Number(add[1] ?? 1);
+    const ordinal = add[2] ?? add[3];
+    const added = Number(add[1] ?? 1);
     if (!Number.isSafeInteger(added) || added < 1 || added > 20) {
       return { kind: 'AMBIGUOUS' };
     }
@@ -69,16 +66,13 @@ export function classifyTripDayIntent(request: string | undefined): DayIntent {
       kind: 'INCREMENTAL_ADD',
       added,
       describedTotal: total,
-      ordinal: add[2] ? Number(add[2]) : undefined,
+      ordinal: ordinal ? Number(ordinal) : undefined,
     };
   }
   if (generation && validDuration) {
     return { kind: 'TOTAL_PLAN', total };
   }
-  if (content && !generation) {
-    return { kind: 'DAY_CONTENT_EDIT' };
-  }
-  return { kind: 'AMBIGUOUS' };
+  return { kind: 'DAY_CONTENT_EDIT' };
 }
 
 export function validateRequestedTripDayTotal(

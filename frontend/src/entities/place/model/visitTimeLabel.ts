@@ -13,7 +13,7 @@ export function formatPlaceVisitTime(
     return undefined;
   }
   const start = Number(match[1]) * 60 + Number(match[2]);
-  const duration = place.preferredDurationMinutes ?? place.visitDurationMinutes;
+  const duration = place.visitDurationMinutes ?? place.preferredDurationMinutes;
   if (duration === undefined || !Number.isFinite(duration) || duration <= 0) {
     return formatClockTime(start);
   }

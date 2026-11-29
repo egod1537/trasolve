@@ -1,7 +1,7 @@
 import type { TripPlace } from '@trasolve/shared';
 
 export function getStayMinutes(place: TripPlace): number {
-  return place.preferredDurationMinutes ?? place.visitDurationMinutes ?? 0;
+  return place.visitDurationMinutes ?? place.preferredDurationMinutes ?? 0;
 }
 
 export function addMinutes(time: string, minutes: number): string | null {

@@ -416,6 +416,7 @@ export class TripEditController extends TripEditCommands {
     const pending: PendingSave = {
       controller: new AbortController(),
       revision: this.revision,
+      baseUpdatedAt: current.trip.updatedAt,
     };
     this.pending = pending;
     this.store.setState({ ...current, status: 'saving', error: null });

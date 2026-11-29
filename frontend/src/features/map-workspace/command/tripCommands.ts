@@ -150,13 +150,16 @@ function createAddPlaceCommandWithIdFactory(
   scheduleDefaults = true,
 ): TripCommand {
   const placeInput = structuredClone(input);
-  const durationMinutes =
-    placeInput.preferredDurationMinutes ??
-    placeInput.visitDurationMinutes ??
-    (scheduleDefaults ? DEFAULT_PLACE_PREFERRED_DURATION_MINUTES : undefined);
   const time =
     placeInput.time ??
     (scheduleDefaults ? DEFAULT_PLACE_START_TIME : undefined);
+  const preferredDurationMinutes =
+    placeInput.preferredDurationMinutes ??
+    placeInput.visitDurationMinutes ??
+    (scheduleDefaults ? DEFAULT_PLACE_PREFERRED_DURATION_MINUTES : undefined);
+  const visitDurationMinutes =
+    placeInput.visitDurationMinutes ??
+    (time === undefined ? undefined : preferredDurationMinutes);
   return defineTripCommand((trip) => {
     const day = trip.days.find((candidate) => candidate.id === dayId);
     if (!day) {
@@ -165,12 +168,10 @@ function createAddPlaceCommandWithIdFactory(
     const place: TripPlace = {
       ...placeInput,
       ...(time === undefined ? {} : { time }),
-      ...(durationMinutes === undefined
+      ...(visitDurationMinutes === undefined ? {} : { visitDurationMinutes }),
+      ...(preferredDurationMinutes === undefined
         ? {}
-        : {
-            visitDurationMinutes: durationMinutes,
-            preferredDurationMinutes: durationMinutes,
-          }),
+        : { preferredDurationMinutes }),
       id: createId(),
       order: day.places.length + 1,
     };

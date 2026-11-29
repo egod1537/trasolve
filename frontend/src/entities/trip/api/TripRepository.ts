@@ -14,6 +14,10 @@ export interface TripRepository {
   listTrips(signal?: AbortSignal): Promise<Trip[]>;
   getTrip(id: string, signal?: AbortSignal): Promise<Trip>;
   createTrip(input: TripInput, signal?: AbortSignal): Promise<Trip>;
-  saveTrip(id: string, input: TripInput, signal?: AbortSignal): Promise<Trip>;
+  saveTrip(
+    base: Pick<Trip, 'id' | 'updatedAt'>,
+    input: TripInput,
+    signal?: AbortSignal,
+  ): Promise<Trip>;
   deleteTrip(id: string, signal?: AbortSignal): Promise<void>;
 }

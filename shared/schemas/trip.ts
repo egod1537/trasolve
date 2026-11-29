@@ -171,14 +171,16 @@ function migratePlace(value: unknown): unknown {
 
   const preferredDurationMinutes = migrated.preferredDurationMinutes;
   const visitDurationMinutes = migrated.visitDurationMinutes;
-  if (typeof preferredDurationMinutes === 'number') {
+  if (
+    visitDurationMinutes === undefined &&
+    typeof preferredDurationMinutes === 'number' &&
+    typeof migrated.time === 'string'
+  ) {
     migrated.visitDurationMinutes = preferredDurationMinutes;
-    migrated.preferredDurationMinutes = preferredDurationMinutes;
   } else if (
     preferredDurationMinutes === undefined &&
     typeof visitDurationMinutes === 'number'
   ) {
-    migrated.visitDurationMinutes = visitDurationMinutes;
     migrated.preferredDurationMinutes = visitDurationMinutes;
   }
   return migrated;

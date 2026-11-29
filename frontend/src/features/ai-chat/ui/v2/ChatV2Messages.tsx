@@ -1,15 +1,12 @@
 import { ScrollArea } from '@/shared/ui/ScrollArea';
-import {
-  memo,
-  useLayoutEffect,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { memo, useLayoutEffect, useState, type RefObject } from 'react';
 import { useL } from '@/shared/i18n';
 import type { ChatThread, UiChatMessage } from '../../model/chatTypes';
 import type { PendingChatResponse } from '../../model/useChatV2Transport';
-import { ChatAssistantBody } from '../ChatAssistantBody';
+import {
+  ChatAssistantBody,
+  type RenderChatAssistantActions,
+} from '../ChatAssistantBody';
 import { ChatMarkdown } from '../ChatMarkdown';
 import { ChatV2Progress } from './ChatV2Progress';
 import { ChatWebImages } from './ChatWebImages';
@@ -23,7 +20,7 @@ type Props = {
   messagesRef: RefObject<HTMLDivElement | null>;
   onSuggestion: (text: string) => void;
   onFollowUp: (text: string) => void;
-  renderAssistantActions?: (content: string, context?: string) => ReactNode;
+  renderAssistantActions?: RenderChatAssistantActions;
 };
 
 export const ChatV2Messages = memo(function ChatV2Messages({
@@ -205,6 +202,7 @@ const ChatV2Message = memo(function ChatV2Message({
     <article className="chat-v2-message is-assistant">
       <ChatV2Progress summary={message.summary} tools={message.toolProgress} />
       <ChatAssistantBody
+        messageId={message.id}
         content={message.content}
         context={message.requestContext}
         placeRecommendations={message.placeRecommendations}

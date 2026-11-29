@@ -14,6 +14,7 @@ import {
   type MapAiUnreadPreview,
 } from '@/features/ai-chat/ui/MapAiPanel';
 import { MapAiUnreadPreviews } from '@/features/ai-chat/ui/MapAiUnreadPreviews';
+import type { RenderChatAssistantActions } from './ChatAssistantBody';
 
 type Props = {
   mobileScreen?: boolean;
@@ -21,7 +22,7 @@ type Props = {
   singleSession?: boolean;
   persistenceKey?: string;
   getRequestPreamble?: (userRequest: string) => Promise<ChatRequestPreamble>;
-  renderAssistantActions?: (content: string, context?: string) => ReactNode;
+  renderAssistantActions?: RenderChatAssistantActions;
   notice?: ReactNode;
   onOpenChange: (open: boolean) => void;
 };

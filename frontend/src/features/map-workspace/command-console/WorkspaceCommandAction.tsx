@@ -1,27 +1,28 @@
 import { commandFingerprint } from './commandFingerprint';
 import { useState } from 'react';
-import { workspaceCommandDefinitions } from '@trasolve/shared';
+import {
+  workspaceCommandDefinitions,
+  type WorkspaceCommandRequest,
+} from '@trasolve/shared';
 import { NL, useL } from '@/shared/i18n';
-import { readCommandProposal } from './commandAi';
 import { useCommandRuntime } from './CommandProvider';
 import { useTripData } from '../hooks/useTrip';
 export function WorkspaceCommandAction({
-  content,
+  command,
   requestContext,
+  onApplied,
+  onCancel,
 }: {
-  content: string;
+  command: WorkspaceCommandRequest;
   requestContext?: string;
+  onApplied: () => void;
+  onCancel: () => void;
 }) {
   const runtime = useCommandRuntime();
   const trip = useTripData();
   const L = useL();
-  const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const command = readCommandProposal(content);
-  if (!command) {
-    return null;
-  }
   let fingerprint: string | undefined;
   try {
     fingerprint = JSON.parse(requestContext ?? '{}').commandTrip;
@@ -33,13 +34,13 @@ export function WorkspaceCommandAction({
   )!.effect;
   const stale = effect !== 'read' && fingerprint !== commandFingerprint(trip);
   const run = async () => {
-    if (busy || done || stale) {
+    if (busy || stale) {
       return;
     }
     setBusy(true);
     try {
       await runtime.execute(command);
-      setDone(true);
+      onApplied();
     } catch (e) {
       setError(e instanceof Error ? e.message : NL('COMMAND_FAILED'));
     } finally {
@@ -53,10 +54,13 @@ export function WorkspaceCommandAction({
       {error && <p role="alert">{error}</p>}
       <button
         type="button"
-        disabled={busy || done || stale || !runtime.available(command.name)}
+        disabled={busy || stale || !runtime.available(command.name)}
         onClick={() => void run()}
       >
         {L('common:action.apply')}
+      </button>
+      <button type="button" disabled={busy} onClick={onCancel}>
+        {L('common:action.cancel')}
       </button>
     </div>
   );

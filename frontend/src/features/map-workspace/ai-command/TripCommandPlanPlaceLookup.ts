@@ -10,10 +10,12 @@ import type {
 import { getPlace, searchPlaces } from '@/shared/api/places';
 import { TripCommandPlanError } from './TripCommandPlanError';
 import {
-  normalizePlaceLabel,
   matchesDestination,
-  matchesPlaceName,
+  matchesPlaceLocality,
+  matchPlaceName,
+  normalizeAdministrativeRegionLabel,
   type VerifiedDestination,
+  type PlaceNameMatch,
 } from './TripCommandPlanPlaceMatch';
 import { L } from '@/shared/i18n';
 
@@ -90,7 +92,11 @@ export async function lookupTripCommandPlanPlace(
       });
       throw Error('TOO_MANY_CANDIDATES');
     }
-    const matches: PlaceDetails[] = [];
+    const matches: Record<PlaceNameMatch, PlaceDetails[]> = {
+      qualified: [],
+      exact: [],
+      alias: [],
+    };
     let regionMatchCount = 0;
     let nameMatchCount = 0;
     for (const candidate of candidates) {
@@ -108,23 +114,21 @@ export async function lookupTripCommandPlanPlace(
         });
         throw Error('PLACE_ID_MISMATCH');
       }
-      if (
-        !destination &&
-        source.countryCode &&
-        place.countryCode !== source.countryCode
-      ) {
+      if (source.countryCode && place.countryCode !== source.countryCode) {
         continue;
       }
       if (
-        !destination &&
         source.locality &&
-        !place.regions?.some((region) =>
-          region.names.some(
+        !matchesPlaceLocality(place, source.locality) &&
+        (!destination ||
+          !destination.localityAliases.some(
             (name) =>
-              normalizePlaceLabel(name) ===
-              normalizePlaceLabel(source.locality!),
-          ),
-        )
+              normalizeAdministrativeRegionLabel(name, destination.kind) ===
+              normalizeAdministrativeRegionLabel(
+                source.locality!,
+                destination.kind,
+              ),
+          ))
       ) {
         continue;
       }
@@ -132,12 +136,13 @@ export async function lookupTripCommandPlanPlace(
         continue;
       }
       regionMatchCount += 1;
-      let nameMatches = matchesPlaceName(
-        destination ? [place.name] : [candidate.text, place.name],
+      let nameMatch = matchPlaceName(
+        [candidate.text, place.name],
         source,
+        place,
         destination,
       );
-      if (!nameMatches && destination) {
+      if (!nameMatch && destination) {
         for (const languageCode of ['en', 'ja'] as const) {
           const alternate = await getPlace(candidate.placeId, {
             signal,
@@ -157,40 +162,44 @@ export async function lookupTripCommandPlanPlace(
             });
             throw Error('PLACE_DETAILS_MISMATCH');
           }
-          nameMatches = matchesPlaceName([alternate.name], source, destination);
-          if (nameMatches) {
+          nameMatch = matchPlaceName(
+            [alternate.name],
+            source,
+            alternate,
+            destination,
+          );
+          if (nameMatch) {
             break;
           }
         }
       }
-      if (nameMatches) {
+      if (nameMatch) {
         nameMatchCount += 1;
-      }
-      if (
-        nameMatches ||
-        (!destination && !source.name && candidates.length === 1)
-      ) {
-        matches.push(place);
+        matches[nameMatch].push(place);
       }
     }
+    const finalists =
+      [matches.qualified, matches.exact, matches.alias].find(
+        (group) => group.length > 0,
+      ) ?? [];
     report({
       stage: 'place',
-      outcome: matches.length === 1 ? 'resolved' : 'rejected',
+      outcome: finalists.length === 1 ? 'resolved' : 'rejected',
       reason: 'place_matches',
       autocompleteCount: response.suggestions.length,
       candidateCount: candidates.length,
       regionMatchCount,
       nameMatchCount,
-      matchCount: matches.length,
+      matchCount: finalists.length,
     });
-    if (matches.length !== 1) {
+    if (finalists.length !== 1) {
       throw new TripCommandPlanError(
         'ambiguous_target',
         L('map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult'),
         stepId,
       );
     }
-    return matches[0];
+    return finalists[0];
   } catch (cause) {
     if (!failureReported) {
       report({

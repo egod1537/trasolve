@@ -12,10 +12,3 @@ export function selectPolylines(
     day.polylines.filter((polyline) => selectedPolylineIds.has(polyline.id)),
   );
 }
-
-export function selectTripById(
-  trips: readonly Trip[],
-  selectedTripId: string | null,
-): Trip | null {
-  return trips.find((trip) => trip.id === selectedTripId) ?? null;
-}
