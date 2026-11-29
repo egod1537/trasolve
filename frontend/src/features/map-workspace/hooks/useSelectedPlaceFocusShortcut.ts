@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) {
@@ -19,6 +20,7 @@ export function useSelectedPlaceFocusShortcut(
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (
         !selectedPlaceId ||
+        hasOpenDialog() ||
         event.defaultPrevented ||
         event.isComposing ||
         event.repeat ||

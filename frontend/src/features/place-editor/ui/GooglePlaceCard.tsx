@@ -16,6 +16,7 @@ import './google-place-card.css';
 type Props = {
   selection: Exclude<SelectedGooglePlace, null>;
   activeDayId: string | null;
+  canAddToActiveDay: boolean;
   busy: boolean;
   mutationError: string | null;
   onClose: () => void;
@@ -131,6 +132,7 @@ function Rating({ place }: { place: PlaceDetails }) {
 export function GooglePlaceCard({
   selection,
   activeDayId,
+  canAddToActiveDay,
   busy,
   mutationError,
   onClose,
@@ -143,7 +145,7 @@ export function GooglePlaceCard({
   const [submitting, setSubmitting] = useState(false);
   const [addFailed, setAddFailed] = useState(false);
   const place = selection.status === 'loaded' ? selection.place : null;
-  const disabled = busy || submitting;
+  const disabled = busy || submitting || !canAddToActiveDay;
 
   const addToDay = async (dayId: string) => {
     if (!place || disabled) {

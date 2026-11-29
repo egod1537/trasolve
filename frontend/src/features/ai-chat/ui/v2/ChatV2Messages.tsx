@@ -1,6 +1,7 @@
 import { ScrollArea } from '@/shared/ui/ScrollArea';
 import { memo, useLayoutEffect, useState, type RefObject } from 'react';
 import { useL } from '@/shared/i18n';
+import { ChatErrorMessage } from '../ChatErrorMessage';
 import type { ChatThread, UiChatMessage } from '../../model/chatTypes';
 import type { PendingChatResponse } from '../../model/useChatV2Transport';
 import {
@@ -155,9 +156,7 @@ export const ChatV2Messages = memo(function ChatV2Messages({
             </div>
           )}
         {thread.error && (
-          <div className="chat-v2-error" role="alert">
-            <p>{thread.error}</p>
-          </div>
+          <ChatErrorMessage className="chat-v2-error" error={thread.error} />
         )}
       </ScrollArea>
       <ChatV2QuickNav

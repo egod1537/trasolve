@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { DAY_COLOR_PALETTE } from '@/entities/trip';
 import { useL } from '@/shared/i18n';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 
 const LONG_PRESS_DURATION_MS = 450;
 const LONG_PRESS_MOVE_TOLERANCE = 8;
@@ -181,7 +182,7 @@ export function DayColorControl({
       closePicker();
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') {
+      if (event.key !== 'Escape' || event.defaultPrevented || hasOpenDialog()) {
         return;
       }
       event.preventDefault();

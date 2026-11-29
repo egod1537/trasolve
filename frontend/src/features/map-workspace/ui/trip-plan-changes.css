@@ -1,0 +1,46 @@
+.trip-plan-changes {
+  max-block-size: min(42dvh, 20rem);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.trip-plan-changes table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.trip-plan-changes thead {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--color-surface-raised);
+}
+
+.trip-plan-changes th,
+.trip-plan-changes td {
+  padding: 8px;
+  text-align: start;
+  vertical-align: top;
+}
+
+.trip-plan-changes tbody th,
+.trip-plan-changes tbody td {
+  border-block-start: 1px solid var(--color-border);
+}
+
+.trip-plan-changes dd {
+  margin-inline-start: 0;
+}
+
+.trip-plan-place-fields dt {
+  color: var(--color-muted);
+}
+
+.trip-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 8px;
+}

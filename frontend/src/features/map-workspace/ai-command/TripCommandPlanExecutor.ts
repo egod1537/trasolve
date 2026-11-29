@@ -18,6 +18,7 @@ import type {
   PersistedBatchOutcome,
   TripEditController,
 } from '@/features/map-workspace/controller/TripEditController';
+import type { PersistedBatchOptions } from '../controller/persistedTripBatch';
 import {
   adaptTripCommandPlanOperation,
   getTripCommandPlanResultKind,
@@ -231,7 +232,7 @@ export async function executePreparedTripCommandPlan(
   prepared: PreparedTripCommandPlan,
   currentTrip: Trip,
   controller: TripEditController,
-  options: { persist?: boolean } = {},
+  options: PersistedBatchOptions & { persist?: boolean } = {},
 ): Promise<ExecutePreparedTripCommandPlanResult> {
   if (
     currentTrip.id !== prepared.tripId ||
@@ -263,6 +264,7 @@ export async function executePreparedTripCommandPlan(
   }
   const outcome = await controller.executePersistedBatchDetailed(
     prepared.commands,
+    options,
   );
   if (outcome === 'committed') {
     return { success: true };

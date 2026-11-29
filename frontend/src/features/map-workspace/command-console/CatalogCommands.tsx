@@ -6,6 +6,7 @@ import { resolveNamed } from './commandTargets';
 import { useCommandBindings, useCommandRuntime } from './CommandProvider';
 export function CatalogCommands({
   repository,
+  createTrip,
   selectedTrip,
   onSelect,
   onDelete,
@@ -14,9 +15,10 @@ export function CatalogCommands({
   readOnly,
 }: {
   repository: TripRepository;
+  createTrip: (title: string, signal: AbortSignal) => Promise<Trip>;
   selectedTrip: Trip | null;
   onSelect: (trip: Trip) => void;
-  onDelete: (id: string) => void;
+  onDelete: (trip: Trip) => void;
   onCreated: (id: string) => void;
   onOpenPicker: () => void;
   readOnly: boolean;
@@ -64,10 +66,7 @@ export function CatalogCommands({
           'trip new': async (a, signal) => {
             await runtime.beforeNavigate();
             signal.throwIfAborted();
-            const trip = await repository.createTrip(
-              { title: String(a.title), days: [] },
-              signal,
-            );
+            const trip = await createTrip(String(a.title), signal);
             signal.throwIfAborted();
             onSelect(trip);
             onCreated(trip.id);
@@ -90,7 +89,7 @@ export function CatalogCommands({
       trip={deleting}
       onCancel={() => setDeleting(null)}
       onConfirm={() => {
-        onDelete(deleting.id);
+        onDelete(deleting);
         setDeleting(null);
         onOpenPicker();
       }}

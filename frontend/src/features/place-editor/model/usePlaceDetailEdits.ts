@@ -54,6 +54,13 @@ export function usePlaceDetailEdits({
       setTimeSubmitting(false);
     }
   };
+  const savePreferredDuration = async (preferredDurationMinutes: number) => {
+    if (disabled || timeSubmitting || !canEditDuration) {
+      return false;
+    }
+    onEditStart();
+    return onUpdatePreferredDuration(place.id, preferredDurationMinutes);
+  };
   const startTitleEditing = () => {
     if (disabled || !canRename) {
       return;
@@ -123,6 +130,7 @@ export function usePlaceDetailEdits({
     canEditDuration,
     canEditMemo,
     saveTimeRange,
+    savePreferredDuration,
     startTitleEditing,
     saveTitle,
     startMemoEditing,

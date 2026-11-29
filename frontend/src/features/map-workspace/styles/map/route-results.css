@@ -80,6 +80,12 @@
   font-size: 13px;
   color: var(--color-text-muted);
 }
+.route-settings-state > p {
+  margin: 0;
+}
+.route-settings-state > button {
+  margin-top: var(--space-3);
+}
 .route-settings-state.is-error {
   color: var(--color-danger);
 }

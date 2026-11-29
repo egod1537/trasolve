@@ -46,6 +46,7 @@ export function BillingDialogs(props: Props) {
       {props.result && (
         <BillingResultDialog
           result={props.result}
+          busy={props.busy}
           onClose={props.onDismissResult}
         />
       )}
@@ -55,13 +56,17 @@ export function BillingDialogs(props: Props) {
 
 function BillingResultDialog({
   result,
+  busy,
   onClose,
 }: {
   result: BillingResult;
+  busy: boolean;
   onClose: () => void;
 }) {
   const L = useL();
   const titleId = useId();
+  const retry = result.kind === 'error' ? result.retry : undefined;
+  const cancel = result.kind === 'error' ? result.cancel : undefined;
   const content =
     result.kind === 'error' ? (
       result.message
@@ -80,11 +85,28 @@ function BillingResultDialog({
     <Dialog
       className="billing-result-dialog"
       labelledBy={titleId}
+      busy={busy}
+      closeOnEscape={!busy}
+      closeOnBackdrop={!busy}
       onClose={onClose}
     >
       <h2 id={titleId}>{L('auth:billing.paymentResult')}</h2>
       <p role="status">{content}</p>
-      <Button onClick={onClose}>{L('common:action.close')}</Button>
+      <div className="billing-checkout-actions">
+        <Button disabled={busy} onClick={onClose}>
+          {L('common:action.close')}
+        </Button>
+        {cancel && (
+          <Button disabled={busy} onClick={() => void cancel()}>
+            {L('common:action.cancel')}
+          </Button>
+        )}
+        {retry && (
+          <Button variant="primary" loading={busy} onClick={() => void retry()}>
+            {L('common:action.retry')}
+          </Button>
+        )}
+      </div>
     </Dialog>
   );
 }

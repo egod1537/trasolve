@@ -57,6 +57,7 @@ export const placeOpeningHoursPointSchema = z.object({
       day: z.number().int().min(1).max(31),
     })
     .optional(),
+  truncated: z.boolean().optional(),
   day: z.number().int().min(0).max(6),
   hour: z.number().int().min(0).max(23),
   minute: z.number().int().min(0).max(59),

@@ -2,7 +2,7 @@ import type { PlaceDetails } from '@trasolve/shared';
 import { useState, type RefObject } from 'react';
 import type { GoogleMapHandle } from '@/map/types/googleMapComponent';
 import { PreferencesModal } from '@/features/preferences';
-import { useCommandBindings } from './CommandProvider';
+import { useCommandBindings, useCommandRuntime } from './CommandProvider';
 import { useCommandSession } from './CommandSession';
 import {
   createNetworkCommands,
@@ -14,7 +14,10 @@ import {
 } from './optimizationCommands';
 import { resolveDay, resolvePlace } from './commandTargets';
 import { downloadTripFile } from '../files/tripFiles';
-import { ImportDialog } from '../files/TripFileDialogs';
+import {
+  ImportDialog,
+  type TripFileImportTarget,
+} from '../files/TripFileDialogs';
 import { printTripSchedule } from '../files/printTripSchedule';
 import { captureView, requiresNativeCapture } from '../capture/captureView';
 import type { Measurement } from '../measurement/useMeasurement';
@@ -32,6 +35,7 @@ export function ViewportCommands({
   onSelectSavedPlace: (id: string) => void;
 }) {
   const ctx = useCommandSession();
+  const { beforeNavigate } = useCommandRuntime();
   const [network] = useState<NetworkCommandState>(() => ({
     suggestions: [],
     routes: [],
@@ -39,7 +43,7 @@ export function ViewportCommands({
   }));
   const [optimization] = useState<OptimizationCommandState>(() => ({}));
   const [settings, setSettings] = useState(false);
-  const [importDay, setImportDay] = useState<string | null>(null);
+  const [importDay, setImportDay] = useState<TripFileImportTarget | null>(null);
   const handlers = createNetworkCommands(ctx, network);
   useCommandBindings({
     ...handlers,
@@ -109,7 +113,8 @@ export function ViewportCommands({
       return { data: { format: a.format } };
     },
     import: (a) => {
-      setImportDay(resolveDay(ctx.trip, a.day, ctx.ui.selectedDayId).id);
+      const { id, title } = resolveDay(ctx.trip, a.day, ctx.ui.selectedDayId);
+      setImportDay({ id, title });
       return { handoff: true };
     },
     settings: () => {
@@ -117,14 +122,17 @@ export function ViewportCommands({
       return { handoff: true };
     },
   });
-  const day = ctx.trip.days.find((day) => day.id === importDay);
   return (
     <>
-      {settings && <PreferencesModal onClose={() => setSettings(false)} />}{' '}
-      {day && (
+      {settings && (
+        <PreferencesModal
+          onClose={() => setSettings(false)}
+          onBeforeReload={beforeNavigate}
+        />
+      )}
+      {importDay && (
         <ImportDialog
-          dayId={day.id}
-          dayTitle={day.title}
+          target={importDay}
           onClose={() => setImportDay(null)}
         />
       )}

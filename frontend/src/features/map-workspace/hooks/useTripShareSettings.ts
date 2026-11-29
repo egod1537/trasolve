@@ -8,6 +8,7 @@ import {
   updateTripShareSettings,
 } from '@/shared/api/tripSharing';
 import { useL } from '@/shared/i18n';
+import { useTripEditController } from './useTrip';
 
 type TripShareSettingsState = {
   settings: TripShareSettings | null;
@@ -21,6 +22,7 @@ type TripShareSettingsState = {
 
 export function useTripShareSettings(tripId: string): TripShareSettingsState {
   const L = useL();
+  const controller = useTripEditController();
   const [settings, setSettings] = useState<TripShareSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -53,6 +55,10 @@ export function useTripShareSettings(tripId: string): TripShareSettingsState {
       setSaving(true);
       setError(null);
       try {
+        if (input.enabled && !settings?.enabled && !(await controller.save())) {
+          setError(L('map:tripEditController.runSave.error.failedSaveTrip'));
+          return null;
+        }
         const nextSettings = await updateTripShareSettings(tripId, input);
         setSettings(nextSettings);
         return nextSettings;
@@ -63,7 +69,7 @@ export function useTripShareSettings(tripId: string): TripShareSettingsState {
         setSaving(false);
       }
     },
-    [L, tripId],
+    [controller, L, settings, tripId],
   );
 
   return { settings, loading, saving, error, saveSettings };

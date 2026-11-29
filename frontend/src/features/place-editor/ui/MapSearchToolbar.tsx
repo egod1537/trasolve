@@ -3,9 +3,11 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
 } from 'react';
 import {
   ANALYTICS_SCREENS,
@@ -63,6 +65,8 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
   const [suggestions, setSuggestions] = useState<PlaceAutocompleteSuggestion[]>(
     [],
   );
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const resultsId = useId();
   const searchRootRef = useRef<HTMLDivElement>(null);
   const searchRequestRef = useRef<AbortController | null>(null);
   const detailsRequestRef = useRef<AbortController | null>(null);
@@ -86,6 +90,7 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
     detailsRequestRef.current?.abort();
     detailsRequestRef.current = null;
     sessionTokenRef.current = null;
+    setActiveIndex(-1);
     setSuggestions([]);
     setSearchError('');
     setSearchStatus('idle');
@@ -97,6 +102,7 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
       searchRequestRef.current?.abort();
       detailsRequestRef.current?.abort();
       detailsRequestRef.current = null;
+      setActiveIndex(-1);
       setSuggestions([]);
       setSearchError('');
 
@@ -199,6 +205,7 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
       detailsRequestRef.current?.abort();
       detailsRequestRef.current = null;
       sessionTokenRef.current = null;
+      setActiveIndex(-1);
       setSuggestions([]);
       setSearchStatus('error');
       setSearchError(
@@ -241,6 +248,7 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
         skipNextQuerySearchRef.current = true;
         setQuery(place.name);
       }
+      setActiveIndex(-1);
       setSuggestions([]);
       setSearchStatus('idle');
     } catch {
@@ -254,6 +262,38 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
           'place:mapSearchToolbar.selectSuggestion.text.failedLoadLocationInformationSelectAgain',
         ),
       );
+    }
+  };
+
+  const handleSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    const { key, nativeEvent, altKey, ctrlKey, metaKey } = event;
+    if (
+      nativeEvent.isComposing ||
+      altKey ||
+      ctrlKey ||
+      metaKey ||
+      searchStatus === 'selecting' ||
+      !suggestions.length
+    ) {
+      return;
+    }
+    const selected = suggestions[activeIndex];
+    if (key === 'Enter' && selected) {
+      event.preventDefault();
+      void selectSuggestion(selected);
+    } else if (key === 'ArrowDown' || key === 'ArrowUp') {
+      event.preventDefault();
+      const step = key === 'ArrowDown' ? 1 : -1;
+      const last = suggestions.length - 1;
+      const next = selected
+        ? (activeIndex + step + suggestions.length) % suggestions.length
+        : step === 1
+          ? 0
+          : last;
+      setActiveIndex(next);
+      document
+        .getElementById(`${resultsId}-${next}`)
+        ?.scrollIntoView({ block: 'nearest' });
     }
   };
 
@@ -278,7 +318,7 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
             className="map-toolbar-search-root"
             data-tutorial="place-search"
             onKeyDown={(event) => {
-              if (event.key !== 'Escape') {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
                 return;
               }
               event.preventDefault();
@@ -300,12 +340,18 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
                 type="search"
                 role="combobox"
                 aria-autocomplete="list"
-                aria-controls="map-place-search-results"
+                aria-controls={dropdownOpen ? resultsId : undefined}
                 aria-expanded={dropdownOpen}
+                aria-activedescendant={
+                  searchStatus !== 'selecting' && suggestions[activeIndex]
+                    ? `${resultsId}-${activeIndex}`
+                    : undefined
+                }
                 aria-label={L('place:mapSearchToolbar.ariaLabel.searchPlace')}
                 placeholder={L('place:mapSearchToolbar.ariaLabel.searchPlace')}
                 value={query}
                 readOnly={Boolean(guidedSearch)}
+                onKeyDown={handleSearchKey}
                 onChange={(event) => {
                   const nextQuery = event.target.value;
                   clearSearchDebounce();
@@ -314,6 +360,7 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
                   detailsRequestRef.current?.abort();
                   detailsRequestRef.current = null;
                   setQuery(nextQuery);
+                  setActiveIndex(-1);
                   setSuggestions([]);
                   setSearchError('');
                   setSearchStatus('idle');
@@ -337,6 +384,8 @@ export const MapSearchToolbar = memo(function MapSearchToolbar({
             </form>
             {dropdownOpen && (
               <PlaceSearchResults
+                id={resultsId}
+                activeIndex={searchStatus === 'selecting' ? -1 : activeIndex}
                 status={searchStatus}
                 error={searchError}
                 suggestions={suggestions}

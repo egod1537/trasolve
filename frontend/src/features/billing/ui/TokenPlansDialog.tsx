@@ -16,7 +16,7 @@ export function TokenPlansDialog() {
   const billing = useBilling();
   const titleId = useId(),
     descriptionId = useId();
-  const [tab, setTab] = useState<'subscription' | 'topup'>('subscription');
+  const [tab, setTab] = useState(billing.initialPlansTab);
   const number = new Intl.NumberFormat(getLanguage());
   const money = new Intl.NumberFormat(getLanguage(), {
     style: 'currency',

@@ -78,6 +78,15 @@ export function createCheckoutProvider(
     : new TossCheckoutProvider();
 }
 
+export function isCheckoutCancellation(cause: unknown): boolean {
+  return (
+    typeof cause === 'object' &&
+    cause !== null &&
+    'code' in cause &&
+    (cause.code === 'USER_CANCEL' || cause.code === 'PAY_PROCESS_CANCELED')
+  );
+}
+
 function returnUrl(result: string, orderId: string): string {
   const url = new URL(window.location.href);
   url.searchParams.set('payment', result);

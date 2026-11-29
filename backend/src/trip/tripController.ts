@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   reconcileDayRouteSegments,
   tripIdSchema,
@@ -21,6 +21,16 @@ import {
   tripRevisionConflict,
 } from './errors.js';
 
+function tripIdForCreation(actorUserId: string, key: string): string {
+  const bytes = createHash('sha256')
+    .update(JSON.stringify(['trasolve.trip.create', actorUserId, key]))
+    .digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export class TripController {
   public constructor(private readonly repository: TripRepository) {}
 
@@ -39,15 +49,29 @@ export class TripController {
     return this.getStoredTrip(actorUserId, tripId);
   }
 
+  public findTripForCreation(
+    actorUserId: string,
+    idempotencyKey: string,
+  ): Promise<StoredTripHandle | null> {
+    this.validateIds(actorUserId);
+    return this.repository.get(
+      actorUserId,
+      tripIdForCreation(actorUserId, idempotencyKey),
+    );
+  }
+
   public async createTrip(
     actorUserId: string,
     input: TripInput,
+    idempotencyKey?: string,
   ): Promise<StoredTripHandle> {
     this.validateIds(actorUserId);
     const ownerUserId = actorUserId;
     const now = new Date().toISOString();
     const trip = this.normalize(input, {
-      id: randomUUID(),
+      id: idempotencyKey
+        ? tripIdForCreation(actorUserId, idempotencyKey)
+        : randomUUID(),
       userId: ownerUserId,
       createdAt: now,
       updatedAt: now,
@@ -56,6 +80,12 @@ export class TripController {
       return await this.repository.create(actorUserId, trip);
     } catch (cause) {
       if (cause instanceof TripAlreadyExistsError) {
+        if (idempotencyKey) {
+          const existing = await this.repository.get(actorUserId, trip.id);
+          if (existing) {
+            return existing;
+          }
+        }
         throw tripAlreadyExists();
       }
       throw cause;

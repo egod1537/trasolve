@@ -53,12 +53,14 @@ function getPolylineScheduleRange(
   }
 
   const start = fromMinute + stayMinutes;
-  if (start >= MINUTES_PER_DAY || toMinute <= start) {
+  // An overnight stay places the next stop on the following day.
+  const end = start >= MINUTES_PER_DAY ? toMinute + MINUTES_PER_DAY : toMinute;
+  if (end <= start) {
     return null;
   }
   return {
-    range: { start, end: toMinute },
-    durationMinutes: toMinute - start,
+    range: { start, end },
+    durationMinutes: end - start,
   };
 }
 
@@ -154,11 +156,18 @@ export const PolylineLayerItem = memo(function PolylineLayerItem({
                 ranges={[scheduleRange.range]}
                 tone="travel"
                 variant="compact"
-                ariaLabel={L('map:polylineLayerItem.ariaLabel.fromFrom', {
-                  fromName: fromName,
-                  toName: toName,
-                  formatClockTime: formatClockTime(scheduleRange.range.start),
-                })}
+                wrapAroundMidnight
+                ariaLabel={L(
+                  'routeOptimization:scheduleLegTimeline.ariaLabel.minutes',
+                  {
+                    label: connectionName,
+                    startTime: formatClockTime(scheduleRange.range.start),
+                    endTime: formatClockTime(scheduleRange.range.end, {
+                      endOfDay: true,
+                    }),
+                    durationMinutes: scheduleRange.durationMinutes,
+                  },
+                )}
               />
             </span>
           )}

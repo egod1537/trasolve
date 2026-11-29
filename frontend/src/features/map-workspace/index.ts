@@ -1,4 +1,4 @@
-export { default as MapWorkspaceFeature } from './MapWorkspacePage';
+export { MapWorkspaceFeature } from './MapWorkspaceFeature';
 export { TripSession, type TripSessionProps } from './components/TripSession';
 export {
   buildMapWorkspaceTripPath,

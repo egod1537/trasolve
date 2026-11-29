@@ -1,6 +1,10 @@
-export { HttpTripRepository } from './api/HttpTripRepository';
+export {
+  HttpTripRepository,
+  isTripCreationRejected,
+} from './api/HttpTripRepository';
 export {
   TripRevisionConflictError,
+  TripUnavailableError,
   type TripRepository,
 } from './api/TripRepository';
 export {

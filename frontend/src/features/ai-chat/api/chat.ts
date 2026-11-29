@@ -12,7 +12,7 @@ import {
   notifyBillingChanged,
   withBillingMode,
 } from '@/shared/api/billingContext';
-import { readBillingError } from '@/shared/api/billingErrors';
+import { ChatResponseError } from './chatResponseError';
 
 export async function sendChat(
   request: ChatRequest,
@@ -56,10 +56,7 @@ export async function sendChat(
   }
   if (!response.ok) {
     throwIfExternalApiDisabled(body);
-    throw new Error(
-      readBillingError(body) ??
-        L('errors:chat.error.answerCouldNotBeRetrievedTry'),
-    );
+    throw new ChatResponseError(body);
   }
   const parsed = chatResponseSchema.safeParse(body);
   if (!parsed.success) {

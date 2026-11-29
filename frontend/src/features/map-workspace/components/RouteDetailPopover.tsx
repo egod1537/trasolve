@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { MapRoute } from '@trasolve/shared';
 import { useL } from '@/shared/i18n';
 import { IconButton } from '@/shared/ui/IconButton';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 import { CloseIcon } from '@/shared/ui/icons';
 import type { RouteEndpoint, RoutableMode } from '../domain/routeDetails';
 import { RouteDetails } from './RouteDetails';
@@ -46,7 +47,11 @@ export function RouteDetailPopover({
       }
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !hasOpenDialog()
+      ) {
         event.preventDefault();
         event.stopImmediatePropagation();
         onClose(true);

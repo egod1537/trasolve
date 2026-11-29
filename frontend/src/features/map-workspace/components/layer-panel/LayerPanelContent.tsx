@@ -14,12 +14,15 @@ import {
   type SelectionProps,
 } from '@/features/map-workspace/components/layer-panel/DayLayerSection';
 import { useL } from '@/shared/i18n';
+import {
+  ImportDialog,
+  type TripFileImportTarget,
+} from '../../files/TripFileDialogs';
 import { trackEvent } from '@/shared/analytics';
 import {
   PLACE_DRAG_EXPAND_DELAY_MS,
   getCollapsedDayHeaderHover,
   getDayDropIndicator,
-  getLayerItemDayPreviewOffset,
 } from '@/features/map-workspace/components/layer-panel/layerPanelDrag';
 
 type Props = Omit<
@@ -92,6 +95,9 @@ export const LayerPanelContent = memo(function LayerPanelContent({
     null,
   );
   const [editingPlaceId, setEditingPlaceId] = useState<string | null>(null);
+  const [importTarget, setImportTarget] = useState<TripFileImportTarget | null>(
+    null,
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const movePlaceWithAnalytics = useCallback(
     (placeId: string, targetDayId: string, targetIndex: number): void => {
@@ -325,11 +331,6 @@ export const LayerPanelContent = memo(function LayerPanelContent({
           key={day.id}
           day={day}
           dayIndex={index}
-          layerItemDayPreviewOffset={getLayerItemDayPreviewOffset(
-            days,
-            reorder.dragState,
-            index,
-          )}
           expanded={expandedDayIds.has(day.id)}
           placeDropTargetPending={placeDragHoverDayId === day.id}
           active={selectedDayId === day.id}
@@ -360,6 +361,7 @@ export const LayerPanelContent = memo(function LayerPanelContent({
               : null
           }
           onRenameDay={onRenameDay}
+          onImportDayFile={setImportTarget}
           onUpdateDayColor={onUpdateDayColor}
           onShuffleDayPlaces={onShuffleDayPlaces}
           onRequestDeleteDay={onRequestDeleteDay}
@@ -383,6 +385,12 @@ export const LayerPanelContent = memo(function LayerPanelContent({
         <p className="trip-empty-day">
           {L('map:layerPanelContent.description.thereNoTravelPlansYet')}
         </p>
+      )}
+      {importTarget && (
+        <ImportDialog
+          target={importTarget}
+          onClose={() => setImportTarget(null)}
+        />
       )}
     </ScrollArea>
   );

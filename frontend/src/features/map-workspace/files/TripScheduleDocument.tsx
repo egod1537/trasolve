@@ -29,11 +29,13 @@ function SchedulePlace({ place, index }: { place: TripPlace; index: number }) {
           {place.address && <p>{place.address}</p>}
         </div>
         {duration !== undefined && (
-          <span
-            className="schedule-stay"
-            title={L('place:placeDetailContent.title.desiredStayTime')}
-          >
-            {formatDurationMinutes(duration)}
+          <span className="schedule-stay">
+            <span>
+              {place.visitDurationMinutes !== undefined
+                ? L('map:tripCommandPlanAdapter.error.durationVisit')
+                : L('place:placeDetailContent.title.desiredStayTime')}
+            </span>
+            <strong>{formatDurationMinutes(duration)}</strong>
           </span>
         )}
       </header>

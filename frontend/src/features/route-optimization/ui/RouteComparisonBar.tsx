@@ -41,7 +41,7 @@ export function RouteComparisonBar({ comparison }: Props) {
     comparison.error ??
     (comparison.stale
       ? L(
-          'routeOptimization:routeOptimizationModal.tooltip.itCannotBeAppliedBecauseSchedule',
+          'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.tripHasChangedSinceItWas',
         )
       : null);
   return (
@@ -122,7 +122,7 @@ export function RouteComparisonBar({ comparison }: Props) {
               headlineOnly
             />
           )}
-          {error && (
+          {error && !comparison.confirming && (
             <p className="route-review-error" role="alert">
               {error}
             </p>
@@ -202,17 +202,19 @@ function RouteApplyConfirmation({
           {L('common:action.cancel')}
         </Button>
         <Button
-          data-tutorial="optimize-result"
+          data-tutorial={comparison.onVerify ? undefined : 'optimize-result'}
           variant="primary"
           loading={comparison.applying}
           disabled={
             comparison.applying ||
-            comparison.stale ||
+            (!comparison.onVerify && comparison.stale) ||
             Boolean(comparison.data.live)
           }
-          onClick={comparison.onConfirmApply}
+          onClick={comparison.onVerify ?? comparison.onConfirmApply}
         >
-          {L('common:action.apply')}
+          {comparison.onVerify
+            ? L('common:action.refresh')
+            : L('common:action.apply')}
         </Button>
       </footer>
     </Dialog>

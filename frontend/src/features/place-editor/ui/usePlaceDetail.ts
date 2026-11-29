@@ -2,6 +2,7 @@ import { usePlaceDetailEdits } from '../model/usePlaceDetailEdits';
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ANALYTICS_SCREENS, ANALYTICS_TARGETS } from '@trasolve/shared';
 import { resolvePlaceStyle } from '@/entities/place';
+import { useDeletionConfirmation } from '@/shared/hooks/useDeletionConfirmation';
 import { usePlaceDetails } from '@/features/place-editor/model/usePlaceDetails';
 
 import { useL } from '@/shared/i18n';
@@ -26,7 +27,6 @@ export function usePlaceDetail({
   const L = useL();
   useScreenView(ANALYTICS_SCREENS.placeDetail);
   const details = usePlaceDetails(place.placeId);
-  const [removing, setRemoving] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [openingHoursDetailOpen, setOpeningHoursDetailOpen] = useState(false);
   const deleteConfirmId = useId();
@@ -36,6 +36,23 @@ export function usePlaceDetail({
   const mainCardRef = cardRef ?? internalMainCardRef;
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
   const memoTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const deletion = useDeletionConfirmation(
+    async () => onRemove?.(place.id) ?? { status: 'not_committed' },
+    () => {
+      trackEvent({
+        eventType: 'remove_place',
+        screen: ANALYTICS_SCREENS.placeDetail,
+        target: ANALYTICS_TARGETS.removePlace,
+        metadata: {
+          source: layerDetail ? 'layer_detail' : 'map_detail',
+          success: true,
+        },
+      });
+      setDeleteConfirmOpen(false);
+      onClose();
+    },
+  );
+  const removing = deletion.busy;
   const onEditStart = useCallback(() => setDeleteConfirmOpen(false), []);
   const edits = usePlaceDetailEdits({
     place,
@@ -77,35 +94,24 @@ export function usePlaceDetail({
       requestAnimationFrame(() => deleteTriggerRef.current?.focus());
     }
   };
-  const confirmRemove = async () => {
-    if (edits.disabled || !canRemove) {
-      return;
+  const confirmRemove = () => {
+    if (!edits.disabled && canRemove) {
+      void deletion.submit();
     }
-    setRemoving(true);
-    try {
-      if (await onRemove(place.id)) {
-        trackEvent({
-          eventType: 'remove_place',
-          screen: ANALYTICS_SCREENS.placeDetail,
-          target: ANALYTICS_TARGETS.removePlace,
-          metadata: {
-            source: layerDetail ? 'layer_detail' : 'map_detail',
-            success: true,
-          },
-        });
-        setDeleteConfirmOpen(false);
-        onClose();
-      }
-    } finally {
-      setRemoving(false);
-    }
+  };
+  const openDeleteConfirmation = () => {
+    setOpeningHoursDetailOpen(false);
+    deletion.reset();
+    setDeleteConfirmOpen(true);
   };
   return {
     ...edits,
     L,
     removing,
+    deleteStatus: deletion.status,
     deleteConfirmOpen,
     setDeleteConfirmOpen,
+    openDeleteConfirmation,
     openingHoursDetailOpen,
     setOpeningHoursDetailOpen,
     deleteConfirmId,

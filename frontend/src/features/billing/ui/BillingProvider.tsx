@@ -11,11 +11,13 @@ import type {
 import { useBillingActivity } from '../model/useBillingActivity';
 import { useBillingSummary } from '../model/useBillingSummary';
 import { useBillingCheckout } from '../model/useBillingCheckout';
+import { useCheckoutRecovery } from '../model/useCheckoutRecovery';
 import { useBillingSubscription } from '../model/useBillingSubscription';
 import { useBillingTokenMode } from '../model/useBillingTokenMode';
 import { usePaymentReturn } from '../model/usePaymentReturn';
 import { usePaymentCelebration } from './usePaymentCelebration';
 import { BillingDialogs } from './BillingDialogs';
+import { BillingRequestError } from '../api/billingApi';
 
 type Props = { userId: string | null; login: () => void; children: ReactNode };
 
@@ -31,25 +33,40 @@ function BillingAccountSession({ userId, login, children }: Props) {
   const dialogId = useId();
   const formatFailure = useCallback(
     (cause: unknown) =>
-      cause instanceof Error ? cause.message : L('auth:billing.error'),
+      cause instanceof BillingRequestError
+        ? cause.message
+        : L('auth:billing.error'),
     [L],
   );
   const account = useBillingSummary(Boolean(userId), formatFailure);
   const activity = useBillingActivity();
   const [plansOpen, setPlansOpen] = useState(false);
+  const [initialPlansTab, setInitialPlansTab] =
+    useState<BillingContextValue['initialPlansTab']>('subscription');
   const [result, report] = useState<BillingResult | null>(null);
   const [celebration, onPaid] = useState<PaymentCelebration | null>(null);
   const workflow = { account, activity, report, onPaid, formatFailure };
-  const checkout = useBillingCheckout(workflow);
+  const checkout = useBillingCheckout(userId, workflow);
   const subscription = useBillingSubscription(workflow);
   const toggleDebugUnlimited = useBillingTokenMode(workflow);
-  usePaymentReturn(Boolean(userId), workflow);
+  const paymentReturnRecovery = usePaymentReturn(userId, workflow);
+  const checkoutRecovery = useCheckoutRecovery(userId, workflow);
+  const paymentRecovery = paymentReturnRecovery ?? checkoutRecovery;
   usePaymentCelebration(celebration);
+  const openPlans = (tab: BillingContextValue['initialPlansTab']) => {
+    if (paymentRecovery) {
+      report(paymentRecovery);
+    } else {
+      setInitialPlansTab(tab);
+      setPlansOpen(true);
+    }
+    void account.refresh();
+  };
   const closePlans = () => {
     if (activity.busy) {
       return;
     }
-    if (checkout.pendingCheckout) {
+    if (checkout.pendingCheckout && !checkout.checkoutRetry) {
       void checkout.finishCheckout('cancel').then(() => setPlansOpen(false));
     } else {
       setPlansOpen(false);
@@ -64,15 +81,21 @@ function BillingAccountSession({ userId, login, children }: Props) {
     toggleDebugUnlimited,
     authenticated: Boolean(userId),
     pendingCheckout: checkout.pendingCheckout,
+    checkoutRetry: checkout.checkoutRetry,
     plansOpen,
+    initialPlansTab,
     dialogId,
-    openPlans: () => {
-      setPlansOpen(true);
-      void account.refresh();
-    },
+    openPlans: () => openPlans('subscription'),
+    openTopups: () => openPlans('topup'),
     closePlans,
     refresh: account.refresh,
-    purchase: checkout.purchase,
+    purchase: async (product) => {
+      if (paymentRecovery) {
+        report(paymentRecovery);
+      } else {
+        await checkout.purchase(product);
+      }
+    },
     finishCheckout: checkout.finishCheckout,
     cancelSubscription: subscription.requestCancellation,
     login,
@@ -82,7 +105,7 @@ function BillingAccountSession({ userId, login, children }: Props) {
       {children}
       <BillingDialogs
         plansOpen={plansOpen}
-        checkoutPending={checkout.pendingCheckout !== null}
+        checkoutPending={plansOpen && checkout.pendingCheckout !== null}
         cancellation={subscription.confirmation}
         busy={activity.busy}
         summary={account.summary}

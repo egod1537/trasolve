@@ -14,6 +14,7 @@ import { ProfileAvatar } from './ProfileAvatar';
 type Props = {
   user: AuthUser;
   loggingOut: boolean;
+  logoutError: string | null;
   onClose: () => void;
   onLogout: () => void;
 };
@@ -21,6 +22,7 @@ type Props = {
 export function AccountSettingsModal({
   user,
   loggingOut,
+  logoutError,
   onClose,
   onLogout,
 }: Props) {
@@ -114,6 +116,11 @@ export function AccountSettingsModal({
         </p>
       )}
 
+      {logoutError && (
+        <p className="account-settings-note" role="alert">
+          {logoutError}
+        </p>
+      )}
       <div className="account-settings-actions">
         <Button variant="danger" loading={loggingOut} onClick={onLogout}>
           {loggingOut

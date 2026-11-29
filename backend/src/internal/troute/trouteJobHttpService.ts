@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { CurrentUserResolver } from '../../auth/currentUserResolver.js';
 import {
   API_ROUTES,
   isTrouteJobTerminalStatus,
@@ -52,6 +53,7 @@ export class TrouteJobHttpService {
     request: IncomingMessage,
     response: ServerResponse,
     pathname = new URL(request.url ?? '/', 'http://localhost').pathname,
+    currentUser?: Pick<CurrentUserResolver, 'resolve'>,
   ): Promise<void> {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     response.setHeader('Cache-Control', 'no-store');
@@ -73,6 +75,20 @@ export class TrouteJobHttpService {
           'NOT_FOUND',
           '요청한 troute 내부 API를 찾을 수 없습니다.',
         );
+      }
+
+      if (pathname.startsWith(`${API_ROUTES.trouteJobs}/`)) {
+        const userId = await currentUser?.resolve(request);
+        if (!userId) {
+          throw new TrouteJobHttpError(
+            401,
+            'AUTHENTICATION_REQUIRED',
+            'Authentication is required.',
+          );
+        }
+        if (!this.jobs.isOwnedBy(jobRoute.jobId, userId)) {
+          throw new TrouteJobHttpError(404, 'NOT_FOUND', 'Job not found.');
+        }
       }
 
       if (jobRoute.action === 'cancel') {

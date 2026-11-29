@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { TRIP_BODY_LIMIT, tripInputSchema } from '@trasolve/shared';
+import { z } from 'zod';
 import {
   AuthenticationRequiredError,
   type CurrentUserResolver,
@@ -66,12 +67,26 @@ export class TripHttpService {
           }
           break;
         case 'POST': {
+          const key = z
+            .uuidv4()
+            .optional()
+            .safeParse(request.headers['idempotency-key']);
+          if (!key.success) {
+            throw invalidTripRequest();
+          }
           const input = await this.readInput(request);
+          const useTemplate =
+            new URL(request.url ?? '/', 'http://localhost').searchParams.get(
+              'template',
+            ) !== 'none';
           const stored = await this.controller.createTrip(
             actorUserId,
-            (await this.currentUser.isDemo(request)) && input.days.length === 0
+            useTemplate &&
+              input.days.length === 0 &&
+              (await this.currentUser.isDemo(request))
               ? createDemoStarterTrip(input.title)
               : input,
+            key.data?.toLowerCase(),
           );
           body = stored.trip;
           revision = stored.revision;

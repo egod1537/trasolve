@@ -7,6 +7,7 @@ import {
   type UiChatMessage,
   type PersistedProductChat,
 } from '@/features/ai-chat/model/chatTypes';
+import { recoverPendingChatMessage } from './chatThreads';
 
 export const MAX_REQUEST_CONTEXT_LENGTH = 100_000;
 
@@ -64,6 +65,7 @@ export function readProductChat(
         return null;
       }
       const {
+        awaitingResponse,
         requestContext,
         followUps,
         summary,
@@ -79,6 +81,9 @@ export function readProductChat(
       const savedToolProgress = savedToolProgressSchema.safeParse(toolProgress);
       messages.push({
         ...(rest as UiChatMessage),
+        ...(awaitingResponse === true && message.role === 'user'
+          ? { awaitingResponse: true }
+          : {}),
         ...(savedFollowUps.success && savedFollowUps.data
           ? { followUps: savedFollowUps.data }
           : {}),
@@ -108,7 +113,13 @@ export function readProductChat(
           : {}),
       });
     }
-    return { messages, draft: value.draft };
+    return messages.reduce(
+      (chat, message) =>
+        message.awaitingResponse
+          ? recoverPendingChatMessage(chat, message.id, true)
+          : chat,
+      { messages, draft: value.draft },
+    );
   } catch {
     return null;
   }

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import type { TripEditController } from '@/features/map-workspace/controller/TripEditController';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 
 function isNativeUndoTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) {
@@ -14,7 +15,8 @@ function isNativeUndoTarget(target: EventTarget | null): boolean {
 
 export function useTripHistoryShortcuts(
   controller: TripEditController,
-  enabled = true,
+  enabled: boolean,
+  undoMeasurement?: () => void,
 ): void {
   useEffect(() => {
     if (!enabled) {
@@ -23,6 +25,7 @@ export function useTripHistoryShortcuts(
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
+        hasOpenDialog() ||
         event.altKey ||
         (!event.ctrlKey && !event.metaKey) ||
         isNativeUndoTarget(event.target)
@@ -34,6 +37,13 @@ export function useTripHistoryShortcuts(
       const undoRequested = key === 'z' && !event.shiftKey;
       const redoRequested =
         (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey);
+      if (undoMeasurement && (undoRequested || redoRequested)) {
+        event.preventDefault();
+        if (undoRequested) {
+          undoMeasurement();
+        }
+        return;
+      }
       const { canUndo, canRedo } = controller.getHistorySnapshot();
       if (undoRequested && canUndo) {
         event.preventDefault();
@@ -46,5 +56,5 @@ export function useTripHistoryShortcuts(
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [controller, enabled]);
+  }, [controller, enabled, undoMeasurement]);
 }

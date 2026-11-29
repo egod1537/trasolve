@@ -34,14 +34,19 @@ export async function sendChatSubmission(
       ?.content ?? '',
   );
   const systemMessages = preamble?.systemMessages ?? [];
+  const conversationSlots = CHAT_LIMITS.messages - systemMessages.length;
+  if (conversationSlots < 1) {
+    throw new Error(
+      options.L(
+        'ai:mapAiPanel.submitMessage.error.answerCouldNotBeRetrievedTry',
+      ),
+    );
+  }
   signal.throwIfAborted();
   const result = await (options.sendRequest ?? sendChat)(
     {
       messages: systemMessages.length
-        ? [
-            ...systemMessages,
-            ...messages.slice(-(CHAT_LIMITS.messages - systemMessages.length)),
-          ]
+        ? [...systemMessages, ...messages.slice(-conversationSlots)]
         : messages,
       ...(options.model ? { model: options.model } : {}),
       ...(preamble?.tools ? { tools: preamble.tools } : {}),

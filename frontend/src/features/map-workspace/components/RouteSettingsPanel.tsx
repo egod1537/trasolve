@@ -3,11 +3,16 @@ import { useState, type CSSProperties, type RefObject } from 'react';
 import type { TripPolylineMode } from '@trasolve/shared';
 import type { QueryRouteDetails, RouteEndpoint } from '../domain/routeDetails';
 import { useRouteOptions } from '../model/useRouteOptions';
+import {
+  isRetryableRouteQueryFailure,
+  type RouteQueryState,
+} from '../model/routeQueryState';
 import { RouteModeTabs, formatRouteFailure } from './RouteModeTabs';
 import { RouteResults } from './RouteResults';
 import { PolylineModeIcon } from './PolylineModeIcon';
 import { getLanguage, useL } from '@/shared/i18n';
 import { IconButton } from '@/shared/ui/IconButton';
+import { Button } from '@/shared/ui/Button';
 import { CloseIcon } from '@/shared/ui/icons';
 
 export function RouteSettingsPanel({
@@ -43,7 +48,7 @@ export function RouteSettingsPanel({
   const [submitting, setSubmitting] = useState(false);
   const [previewMode, setPreviewMode] = useState(mode);
   const activeMode = readOnly ? previewMode : mode;
-  const { states, key } = useRouteOptions(
+  const { states, key, retry } = useRouteOptions(
     from,
     to,
     getLanguage(),
@@ -136,19 +141,11 @@ export function RouteSettingsPanel({
             to={to}
           />
         ) : (
-          <p
-            className="route-settings-state"
-            role="status"
-            data-error-code={
-              selected?.status === 'error' ? selected.failure.code : undefined
-            }
-          >
-            {selected?.status === 'error'
-              ? formatRouteFailure(selected.failure, L)
-              : L(
-                  'map:routeSettingsCard.resolveDurationPresentation.ariaLabel.viewingEstimatedTime',
-                )}
-          </p>
+          <RouteOptionsStatus
+            state={selected}
+            busy={busy || submitting}
+            onRetry={retry}
+          />
         )}
         {submitting && (
           <p className="route-settings-state" role="status">
@@ -162,5 +159,34 @@ export function RouteSettingsPanel({
         )}
       </ScrollArea>
     </section>
+  );
+}
+
+function RouteOptionsStatus({
+  state,
+  busy,
+  onRetry,
+}: {
+  state: RouteQueryState | null;
+  busy: boolean;
+  onRetry: () => void;
+}) {
+  const L = useL();
+  const failure = state?.status === 'error' ? state.failure : null;
+  return (
+    <div className="route-settings-state" data-error-code={failure?.code}>
+      <p role="status">
+        {failure
+          ? formatRouteFailure(failure, L)
+          : L(
+              'map:routeSettingsCard.resolveDurationPresentation.ariaLabel.viewingEstimatedTime',
+            )}
+      </p>
+      {failure && isRetryableRouteQueryFailure(failure) && (
+        <Button size="sm" disabled={busy} onClick={onRetry}>
+          {L('common:action.retry')}
+        </Button>
+      )}
+    </div>
   );
 }

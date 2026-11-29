@@ -210,8 +210,20 @@ export class BillingService {
       if (!current) {
         throw new BillingError('PAYMENT_NOT_FOUND', 404);
       }
-      if (current.status === 'paid') {
+      if (
+        current.status === 'paid' ||
+        (current.status === 'cancelled' &&
+          owner.mode === 'debug' &&
+          input.outcome === 'cancel')
+      ) {
         return current;
+      }
+      if (
+        current.status === 'failed' &&
+        owner.mode === 'debug' &&
+        input.outcome === 'failure'
+      ) {
+        throw new BillingError('PAYMENT_DECLINED');
       }
       if (
         current.processingUntil &&
@@ -229,7 +241,7 @@ export class BillingService {
       current.processingKey = lease;
       return current;
     });
-    if (order.status === 'paid') {
+    if (order.status === 'paid' || order.status === 'cancelled') {
       return this.summary(owner);
     }
     try {
@@ -332,6 +344,11 @@ export class BillingService {
         }
       });
     }
+  }
+
+  public async getOrderStatus(owner: BillingOwner, orderId: string) {
+    const order = await this.getOrder(owner, orderId);
+    return { status: order.status };
   }
 
   public async reconcile(orderId: string): Promise<void> {

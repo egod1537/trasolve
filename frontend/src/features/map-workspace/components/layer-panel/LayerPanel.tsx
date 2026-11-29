@@ -12,6 +12,7 @@ import {
 import type { PlaceStyle, TripPolylineMode } from '@trasolve/shared';
 import type { QueryRouteDetails } from '@/features/map-workspace/domain/routeDetails';
 import type { LayerValidationByItemKey, Trip } from '@/entities/trip';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 import { RouteSettingsCard } from '@/features/map-workspace/components/RouteSettingsCard';
 import type { SelectionProps } from '@/features/map-workspace/components/layer-panel/DayLayerSection';
 import { LayerPanelHeader } from '@/features/map-workspace/components/layer-panel/LayerPanelHeader';
@@ -22,6 +23,7 @@ import { LayerPlaceDetailCard } from '@/features/map-workspace/components/layer-
 import { ShareTripModal } from '@/features/map-workspace/components/share/ShareTripModal';
 import { useTripError } from '@/features/map-workspace/hooks/useTrip';
 import { useEventCallback } from '@/shared/lib/useEventCallback';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 import { DayDeleteDialog } from './DayDeleteDialog';
 
 type DetailTarget =
@@ -43,7 +45,7 @@ type Props = SelectionProps & {
     targetDayId: string,
     targetIndex: number,
   ) => void;
-  onRemoveDay: (dayId: string) => Promise<boolean>;
+  onRemoveDay: (dayId: string) => Promise<DeletionOutcome>;
   onShuffleDayPlaces: (dayId: string) => void;
   onRenamePlace: (placeId: string, name: string) => Promise<boolean>;
   onUpdatePolylineMode: (
@@ -61,7 +63,7 @@ type Props = SelectionProps & {
     preferredDurationMinutes: number,
   ) => Promise<boolean>;
   onUpdatePlaceMemo: (placeId: string, memo: string) => Promise<boolean>;
-  onRemovePlace: (placeId: string) => Promise<boolean>;
+  onRemovePlace: (placeId: string) => Promise<DeletionOutcome>;
   onUpdatePlaceStyle: (placeId: string, style: PlaceStyle) => void;
   onUpdatePlaceOrderLock: (placeId: string, locked: boolean) => void;
   validationByItemKey?: LayerValidationByItemKey;
@@ -105,6 +107,7 @@ export const LayerPanel = memo(function LayerPanel({
     title: string;
   } | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const addDayButtonRef = useRef<HTMLButtonElement>(null);
   const shareButtonRef = useRef<HTMLButtonElement>(null);
   const detailPlaceId = detailTarget?.type === 'place' ? detailTarget.id : null;
   const detailPolylineId =
@@ -178,7 +181,7 @@ export const LayerPanel = memo(function LayerPanel({
       return;
     }
     const closeOnOutsidePointerDown = (event: PointerEvent) => {
-      if (!(event.target instanceof Element)) {
+      if (hasOpenDialog() || !(event.target instanceof Element)) {
         return;
       }
       if (
@@ -202,6 +205,7 @@ export const LayerPanel = memo(function LayerPanel({
         <LayerPanelHeader
           trip={trip}
           onAddLayer={onAddLayer}
+          addDayButtonRef={addDayButtonRef}
           onShareTrip={openShareModal}
           shareButtonRef={shareButtonRef}
           onRenameTrip={onRenameTrip}
@@ -270,9 +274,9 @@ export const LayerPanel = memo(function LayerPanel({
           onClose={() => setDeleteDay(null)}
           onRemoved={() => {
             setDeleteDay(null);
-            sidebarRef.current
-              ?.querySelector<HTMLButtonElement>('button')
-              ?.focus();
+            requestAnimationFrame(() =>
+              addDayButtonRef.current?.focus({ preventScroll: true }),
+            );
           }}
         />
       )}

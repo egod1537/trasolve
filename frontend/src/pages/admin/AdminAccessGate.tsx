@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { AdminMeResponse } from '@trasolve/shared';
 import {
   consumeGoogleOAuthResult,
@@ -6,6 +12,7 @@ import {
   startGoogleOAuth,
 } from '@/features/auth';
 import { useL } from '@/shared/i18n';
+import { useBackForwardCache } from '@/shared/hooks/useBackForwardCache';
 import { AdminApiError, fetchAdminMe } from '@/shared/api/admin';
 
 type AccessState =
@@ -22,27 +29,41 @@ export function AdminAccessGate({
 }) {
   const L = useL();
   const [state, setState] = useState<AccessState>({ status: 'loading' });
+  const activeRequest = useRef<AbortController | null>(null);
+  const wasCached = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (allowDebugLogin = false) => {
+    activeRequest.current?.abort();
+    const request = new AbortController();
+    activeRequest.current = request;
     setState({ status: 'loading' });
     try {
-      setState({ status: 'granted', session: await fetchAdminMe() });
+      const session = await fetchAdminMe(request.signal);
+      if (!request.signal.aborted) {
+        setState({ status: 'granted', session });
+      }
     } catch (cause) {
+      if (request.signal.aborted) {
+        return;
+      }
       if (
         import.meta.env.DEV &&
+        allowDebugLogin &&
         cause instanceof AdminApiError &&
         (cause.status === 401 || cause.status === 403)
       ) {
         try {
           await loginAsDebugGuest();
-          setState({ status: 'granted', session: await fetchAdminMe() });
-          return;
+          const session = await fetchAdminMe(request.signal);
+          if (!request.signal.aborted) {
+            setState({ status: 'granted', session });
+          }
         } catch {
-          setState({ status: 'unavailable', code: 'NETWORK_ERROR' });
-          return;
+          if (!request.signal.aborted) {
+            setState({ status: 'unavailable', code: 'NETWORK_ERROR' });
+          }
         }
-      }
-      if (cause instanceof AdminApiError && cause.status === 401) {
+      } else if (cause instanceof AdminApiError && cause.status === 401) {
         setState({ status: 'signed-out' });
       } else if (cause instanceof AdminApiError && cause.status === 403) {
         setState({ status: 'forbidden' });
@@ -55,12 +76,24 @@ export function AdminAccessGate({
     }
   }, []);
 
+  useBackForwardCache(
+    () => {
+      wasCached.current = true;
+      activeRequest.current?.abort();
+      setState({ status: 'loading' });
+    },
+    () => void load(),
+  );
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       const params = new URLSearchParams(window.location.search);
       if (params.get('oauth') === 'complete') {
         await consumeGoogleOAuthResult().catch(() => undefined);
+        if (cancelled) {
+          return;
+        }
         params.delete('oauth');
         const next = params.toString();
         window.history.replaceState(
@@ -69,12 +102,13 @@ export function AdminAccessGate({
           `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`,
         );
       }
-      if (!cancelled) {
-        await load();
+      if (!cancelled && !wasCached.current) {
+        await load(true);
       }
     })();
     return () => {
       cancelled = true;
+      activeRequest.current?.abort();
     };
   }, [load]);
 
@@ -125,7 +159,7 @@ export function AdminAccessGate({
       <button
         className="admin-button admin-primary"
         type="button"
-        onClick={() => void load()}
+        onClick={() => void load(true)}
       >
         {L('common:action.retry')}
       </button>

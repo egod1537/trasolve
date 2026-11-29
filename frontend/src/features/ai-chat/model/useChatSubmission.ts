@@ -3,8 +3,10 @@ import { logThreadRequestLifecycle } from './requestLifecycle';
 import {
   appendSubmittedMessage,
   appendChatAnswer,
+  recoverChatSubmission,
 } from './chatSubmissionMessages';
 import { sendChatSubmission } from './chatSubmissionRequest';
+import { ChatResponseError } from '../api/chatResponseError';
 import type {
   ChatSubmissionOptions,
   SubmissionLogger,
@@ -18,7 +20,6 @@ export function useChatSubmission(options: ChatSubmissionOptions) {
       isThreadSending,
       beginRequest,
       finishRequest,
-      setThreads,
       L,
     } = options;
     const threadId = selectedThreadIdRef.current;
@@ -50,7 +51,7 @@ export function useChatSubmission(options: ChatSubmissionOptions) {
         });
       }
     };
-    const messages = appendSubmittedMessage(
+    const submission = appendSubmittedMessage(
       options,
       threadId,
       content,
@@ -58,7 +59,7 @@ export function useChatSubmission(options: ChatSubmissionOptions) {
       log,
       followUp === undefined,
     );
-    if (!messages || command.kind === 'invalid' || !request) {
+    if (!submission || command.kind === 'invalid' || !request) {
       if (request) {
         finishRequest(threadId, request);
       }
@@ -69,33 +70,38 @@ export function useChatSubmission(options: ChatSubmissionOptions) {
         options,
         threadId,
         request,
-        messages,
+        submission.requestMessages,
         command,
         log,
       );
       if (!request.controller.signal.aborted) {
-        appendChatAnswer(options, threadId, result, context, log);
+        appendChatAnswer(
+          options,
+          threadId,
+          submission.messageId,
+          result,
+          context,
+          log,
+        );
       }
     } catch (cause) {
       if (request.controller.signal.aborted) {
         return;
       }
-      setThreads((current) =>
-        current.map((thread) =>
-          thread.id === threadId
-            ? {
-                ...thread,
-                error:
-                  cause instanceof Error
-                    ? cause.message
-                    : L(
-                        'ai:mapAiPanel.submitMessage.error.answerCouldNotBeRetrievedTry',
-                      ),
-              }
-            : thread,
-        ),
-      );
+      const message =
+        cause instanceof Error
+          ? cause.message
+          : L('ai:mapAiPanel.submitMessage.error.answerCouldNotBeRetrievedTry');
+      recoverChatSubmission(options, threadId, submission.messageId, {
+        message,
+        ...(cause instanceof ChatResponseError && cause.code
+          ? { code: cause.code }
+          : {}),
+      });
     } finally {
+      if (request.controller.signal.reason === 'explicit-cancel') {
+        recoverChatSubmission(options, threadId, submission.messageId, null);
+      }
       finishRequest(threadId, request);
     }
   };

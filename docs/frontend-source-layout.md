@@ -35,6 +35,7 @@ large file. Function-size warnings identify remaining candidates for decompositi
 | State/resource                                             | Owner and lifetime                                               |
 | ---------------------------------------------------------- | ---------------------------------------------------------------- |
 | Authentication and billing environment                     | App providers; backend is authoritative                          |
+| Map session entry and demo availability                    | `features/map-workspace/MapWorkspaceFeature.tsx`                  |
 | Trip catalog and repository                                | `features/map-workspace/MapWorkspacePage.tsx`                    |
 | Live editable trip                                         | One immutable TripStore per selected TripSession                 |
 | Undo/redo, local edits, autosave and confirmed batches     | TripEditController and command dispatcher                        |
@@ -79,6 +80,21 @@ publish into a replacement session. The owner aborts requests and releases timer
 subscriptions and SDK handles. Session construction performs no I/O. Cleanup stays
 safe under StrictMode. Unknown save outcomes still require canonical readback;
 they must not be retried blindly or reported as committed.
+
+Confirmed AI edits, optimized schedules, file imports, and confirmed deletions
+publish the canonical trip through `persistedTripBatch`. If the save response
+and readback both fail, the controller retains the intended snapshot for a
+read-only refresh. Verified changes enter undo history. A trip changed by
+another session replaces the stale snapshot.
+
+AI plan confirmation records the staged trip fingerprint and positions of new
+IDs in the tab's chat action state before saving. On reload, a matching
+canonical trip restores the applied status without resubmitting the edit.
+
+Route optimization reads back the original job after a lost submission response
+or an interrupted event stream. Public job status, event streaming and
+cancellation require the session of the account that submitted the job. The
+gateway stores that ownership with the job so it survives a backend restart.
 
 `google.maps` objects and types stay in `map/runtime` and `map/adapters`. Marker
 creation/setters live in `createGoogleMarker`; the object controller owns its
@@ -331,6 +347,9 @@ during initial measurement. Markers remain mounted during loading.
 inside the click, waits for fonts and invokes the browser's print/PDF-save flow.
 It makes no Places/Routes calls and React escapes user-authored values. The PDF
 module is loaded only when selected; existing KML/KMZ serializers stay unchanged.
+KML and KMZ imports follow declared route chains when placing visits in a day.
+Disconnected groups retain their first file order. Branching and circular
+routes are rejected before import because a day stores consecutive segments.
 
 Billing's `TokenBalanceGauge` is shared by optimization and the plan dialog; it
 displays only the authoritative current balance. Charge estimates and affordability
@@ -703,8 +722,11 @@ portaled to avoid sidebar scroll clipping; positioning and keyboard navigation
 stay in the presentation layer. Both actions are available outside debug mode.
 `DayDeleteDialog` lives in `LayerPanel`, so removing the originating row cannot
 unmount a pending confirmation. Cancellation is the initial focus target.
-`removeDay` enters the existing command/history/autosave pipeline and removes the
-entire owning day, including its places, route segments and saved visibility.
+`persistTripDeletion` stages the shared removal command and waits for canonical
+persistence before closing the confirmation. The day, place detail and
+multi-selection confirmations use `useDeletionConfirmation` to present a
+conflict or verify an unconfirmed deletion through a read-only refresh.
+Deleting a day removes its places, route segments and saved visibility.
 Deleting the final layer is permitted by the existing trip schema and empty view.
 Read-only layers keep their existing controls.
 

@@ -16,6 +16,12 @@ import { createRequestCoalescer } from './inflightRequests';
 
 const placeDetailsRequests = createRequestCoalescer<PlaceDetails>();
 
+export class PlacesHttpError extends Error {
+  public constructor(public readonly status: number) {
+    super(L('errors:places.error.placeLookupFailedHttp', { status }));
+  }
+}
+
 type SearchOptions = Omit<PlaceAutocompleteRequest, 'input'> & {
   signal?: AbortSignal;
 };
@@ -33,14 +39,12 @@ async function requestPlaces(
     ...init,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  const body: unknown = await response.json();
+  const body: unknown = response.ok
+    ? await response.json()
+    : await response.json().catch(() => null);
   if (!response.ok) {
     throwIfExternalApiDisabled(body);
-    throw new Error(
-      L('errors:places.error.placeLookupFailedHttp', {
-        status: response.status,
-      }),
-    );
+    throw new PlacesHttpError(response.status);
   }
   return body;
 }

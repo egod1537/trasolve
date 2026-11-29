@@ -77,7 +77,7 @@ function getWeeklyTiming(
       period.open.day * MINUTES_PER_DAY +
       period.open.hour * 60 +
       period.open.minute;
-    let delta = (start - now + MINUTES_PER_WEEK) % MINUTES_PER_WEEK;
+    const delta = (start - now + MINUTES_PER_WEEK) % MINUTES_PER_WEEK;
     const dayOffset = Math.floor(
       (clock.hour * 60 + clock.minute + delta) / MINUTES_PER_DAY,
     );
@@ -99,8 +99,9 @@ function getWeeklyTiming(
       now < start && end > MINUTES_PER_WEEK ? now + MINUTES_PER_WEEK : now;
     if (comparableNow >= start && comparableNow < end) {
       open = true;
-      minutesUntilClose = end - comparableNow;
-      delta = 0;
+      minutesUntilClose = period.close.truncated
+        ? undefined
+        : end - comparableNow;
     }
   }
 

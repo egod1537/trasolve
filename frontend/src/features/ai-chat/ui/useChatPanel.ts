@@ -51,7 +51,7 @@ export function useChatPanel(
     selectedThreadId,
     activeThreadId: selectedThread.id,
     messageCount: selectedThread.messages.length,
-    messageError: selectedThread.error,
+    messageError: selectedThread.error?.message ?? null,
     selectedThreadSending,
     openMenuThreadId: controls.openMenuThreadId,
     setOpenMenuThreadId: controls.setOpenMenuThreadId,

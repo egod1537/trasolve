@@ -33,6 +33,14 @@ export function tripShareTokenConflict(): TripShareError {
   );
 }
 
+export function tripShareCopyConflict(): TripShareError {
+  return new TripShareError(
+    409,
+    'TRIP_SHARE_COPY_CONFLICT',
+    '이전 복사 요청으로 생성된 여행을 열 수 없습니다.',
+  );
+}
+
 export function tripShareAuthenticationRequired(): TripShareError {
   return new TripShareError(
     401,

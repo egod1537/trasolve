@@ -6,7 +6,8 @@ import {
 import type { GoogleMapHandle } from '@/map/types/googleMapComponent';
 import { ViewportCommands } from '../command-console/ViewportCommands';
 import { useMeasurement } from '../measurement/useMeasurement';
-import { useTripError } from '../hooks/useTrip';
+import { useTripEditController, useTripError } from '../hooks/useTrip';
+import { useTripHistoryShortcuts } from '../hooks/useTripHistoryShortcuts';
 import { selectActiveDay, selectPolylines } from '../model/selectors';
 import { useMapViewportInteractions } from '../model/useMapViewportInteractions';
 import { MapCanvas } from './MapCanvas';
@@ -19,8 +20,14 @@ export const MapWorkspaceViewport = memo(function MapWorkspaceViewport(
   props: MapWorkspaceViewportProps,
 ) {
   const { comparison, onCompare, trip, sidebarRef } = props;
+  const controller = useTripEditController();
   const tripMutationError = useTripError();
   const measurement = useMeasurement();
+  useTripHistoryShortcuts(
+    controller,
+    comparison === null,
+    measurement.tool === 'pan' ? undefined : measurement.undo,
+  );
   const mapRef = useRef<GoogleMapHandle>(null);
   const selectedCardRef = useRef<HTMLElement>(null);
   const routeToolButtonRef = useRef<HTMLButtonElement>(null);

@@ -104,6 +104,8 @@ export function GoogleMap(props: GoogleMapProps) {
   const [runtime, setRuntime] = useState<MapRuntime | null>(null);
   const [isZooming, setIsZooming] = useState(false);
   const [status, setStatus] = useState<GoogleMapStatus>(initialGoogleMapStatus);
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((previous) => previous + 1);
   const handle = useMemo<GoogleMapHandle>(
     () => ({
       getCenter: () => runtimeRef.current?.adapter.getCenter() ?? null,
@@ -187,7 +189,7 @@ export function GoogleMap(props: GoogleMapProps) {
       runtimeRef.current = null;
       ownedRuntime?.dispose();
     };
-  }, [L, language, mapId, resolvedTheme]);
+  }, [L, attempt, language, mapId, resolvedTheme]);
 
   useEffect(() => {
     if (!runtime) {
@@ -266,7 +268,7 @@ export function GoogleMap(props: GoogleMapProps) {
       />
       {status !== 'ready' &&
         (renderStatus ? (
-          renderStatus(status)
+          renderStatus(status, retry)
         ) : (
           <div
             className="google-map-status"
@@ -284,7 +286,7 @@ export function GoogleMap(props: GoogleMapProps) {
                       )}
             </p>
             {status === 'error' && (
-              <button type="button" onClick={() => window.location.reload()}>
+              <button type="button" onClick={retry}>
                 {L('common:action.retry')}
               </button>
             )}

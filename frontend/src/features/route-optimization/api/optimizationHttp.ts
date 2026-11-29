@@ -1,5 +1,6 @@
 import {
   API_ROUTES,
+  isTrouteJobTerminalStatus,
   trouteJobStateSchema,
   type TrouteJobState,
   type TrouteOptimizeResponse,
@@ -9,6 +10,7 @@ import { captureUnexpectedApiException } from '@/shared/observability/sentry';
 import {
   ROUTE_OPTIMIZATION_API_CONFIG,
   type ParsedResponseBody,
+  type RouteOptimizationProgress,
   RouteOptimizationApiError,
 } from '@/features/route-optimization/api/optimizationApiTypes';
 import {
@@ -35,6 +37,8 @@ export async function getOptimizationJobState(
           { status: response.status },
         ),
       ),
+      null,
+      response.status,
     );
     captureUnexpectedApiException(
       new Error('ROUTE_OPTIMIZATION_UNEXPECTED_HTTP_ERROR'),
@@ -55,6 +59,65 @@ export async function getOptimizationJobState(
     );
   }
   return parsed.data;
+}
+
+export function isOptimizationConnectionFailure(cause: unknown): boolean {
+  return (
+    cause instanceof TypeError ||
+    (cause instanceof RouteOptimizationApiError &&
+      (cause.httpStatus ?? 0) >= 500)
+  );
+}
+
+export async function waitForOptimizationResult(
+  jobId: string,
+  onProgress: (progress: RouteOptimizationProgress) => void,
+  signal: AbortSignal,
+  submissionReceived: boolean,
+): Promise<TrouteJobState> {
+  let missingReads = submissionReceived ? 0 : 2;
+  let delay = 500;
+  for (;;) {
+    signal.throwIfAborted();
+    let state: TrouteJobState | undefined;
+    try {
+      state = await getOptimizationJobState(jobId, signal);
+    } catch (cause) {
+      const isWaitingForSubmission =
+        cause instanceof RouteOptimizationApiError &&
+        cause.httpStatus === 404 &&
+        missingReads > 0;
+      if (isWaitingForSubmission) {
+        missingReads -= 1;
+      } else if (!isOptimizationConnectionFailure(cause)) {
+        throw cause;
+      }
+    }
+    if (state) {
+      missingReads = 0;
+      onProgress(state);
+      if (isTrouteJobTerminalStatus(state.status)) {
+        return state;
+      }
+    }
+    await waitForReadback(delay, signal);
+    delay = Math.min(delay * 2, 4000);
+  }
+}
+
+function waitForReadback(delay: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      window.clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, delay);
+    signal.addEventListener('abort', abort, { once: true });
+  });
 }
 
 export function getOptimizationResult(

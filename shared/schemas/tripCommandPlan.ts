@@ -212,6 +212,7 @@ export const tripCommandPlanValidationErrorCodeSchema = z.enum([
   'unsupported_operation',
   'unresolved_target',
   'ambiguous_target',
+  'lookup_unavailable',
   'stale_plan',
   'unsafe_operation',
 ]);

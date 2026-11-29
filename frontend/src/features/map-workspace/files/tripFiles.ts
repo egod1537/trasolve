@@ -1,15 +1,22 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import {
+  TRIP_DAY_MAX_PLACES,
   tripPlaceSchema,
+  tripPolylineSchema,
   type Trip,
   type TripPlace,
   type TripPolyline,
 } from '@trasolve/shared';
 import { defineTripCommand } from '../command/TripCommand';
+import { orderTripFilePlaces } from './tripFileRouteOrder';
 
 type Point = TripPlace['location'];
 export type ParsedTripFile = { places: TripPlace[]; routes: TripPolyline[] };
-export type TripFileErrorCode = 'invalidFile' | 'tooLarge' | 'noPlaces';
+export type TripFileErrorCode =
+  | 'invalidFile'
+  | 'tooLarge'
+  | 'noPlaces'
+  | 'unsupportedRoutes';
 export class TripFileError extends Error {
   public constructor(public readonly code: TripFileErrorCode) {
     super(code);
@@ -17,7 +24,6 @@ export class TripFileError extends Error {
 }
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 20 * 1024 * 1024;
-const MAX_PLACES = 500;
 const pendingId = () => `pending-${crypto.randomUUID()}`;
 const descendants = (element: Element | Document, name: string) =>
   Array.from(element.getElementsByTagNameNS('*', name));
@@ -101,7 +107,7 @@ function parseKml(text: string, output: ParsedTripFile) {
     source: Record<string, unknown> = {},
     memo?: string,
   ) => {
-    if (output.places.length >= MAX_PLACES) {
+    if (output.places.length >= TRIP_DAY_MAX_PLACES) {
       throw new TripFileError('tooLarge');
     }
     const {
@@ -158,21 +164,24 @@ function parseKml(text: string, output: ParsedTripFile) {
         addPlace(point, childText(mark, 'name'));
       const from = findEndpoint(path[0]!, extra.from);
       const to = findEndpoint(path.at(-1)!, extra.to);
-      if (from.id !== to.id) {
-        output.routes.push({
-          id: pendingId(),
-          fromPlaceId: from.id,
-          toPlaceId: to.id,
-          path,
-          mode:
-            extra.mode === 'walking' ||
-            extra.mode === 'transit' ||
-            extra.mode === 'driving'
-              ? extra.mode
-              : 'straight',
-          order: output.routes.length + 1,
-        });
+      if (from.id === to.id) {
+        throw new TripFileError('unsupportedRoutes');
       }
+      const color = tripPolylineSchema.shape.color.safeParse(extra.color);
+      output.routes.push({
+        id: pendingId(),
+        fromPlaceId: from.id,
+        toPlaceId: to.id,
+        ...(extra.hasStoredPath === false ? {} : { path }),
+        ...(color.success && color.data ? { color: color.data } : {}),
+        mode:
+          extra.mode === 'walking' ||
+          extra.mode === 'transit' ||
+          extra.mode === 'driving'
+            ? extra.mode
+            : 'straight',
+        order: output.routes.length + 1,
+      });
     }
   }
 }
@@ -184,7 +193,7 @@ export async function readTripFile(file: File): Promise<ParsedTripFile> {
   const output: ParsedTripFile = { places: [], routes: [] };
   try {
     if (/\.kml$/i.test(file.name)) {
-      parseKml(await file.text(), output);
+      parseKml(decodeKml(new Uint8Array(await file.arrayBuffer())), output);
     } else if (/\.kmz$/i.test(file.name)) {
       let total = 0;
       let count = 0;
@@ -202,7 +211,7 @@ export async function readTripFile(file: File): Promise<ParsedTripFile> {
         },
       });
       for (const name of Object.keys(archive).sort()) {
-        parseKml(strFromU8(archive[name]!), output);
+        parseKml(decodeKml(archive[name]!), output);
       }
     } else {
       throw new TripFileError('invalidFile');
@@ -216,7 +225,21 @@ export async function readTripFile(file: File): Promise<ParsedTripFile> {
   if (!output.places.length) {
     throw new TripFileError('noPlaces');
   }
-  return output;
+  const places = orderTripFilePlaces(output.places, output.routes);
+  if (!places) {
+    throw new TripFileError('unsupportedRoutes');
+  }
+  return { places, routes: output.routes };
+}
+
+function decodeKml(bytes: Uint8Array): string {
+  let encoding = 'utf-8';
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    encoding = 'utf-16le';
+  } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    encoding = 'utf-16be';
+  }
+  return new TextDecoder(encoding, { fatal: true }).decode(bytes);
 }
 
 export function createImportTripFileCommand(
@@ -228,7 +251,7 @@ export function createImportTripFileCommand(
     if (!day || !input.places.length) {
       throw new TripFileError('invalidFile');
     }
-    if (day.places.length + input.places.length > MAX_PLACES) {
+    if (day.places.length + input.places.length > TRIP_DAY_MAX_PLACES) {
       throw new TripFileError('tooLarge');
     }
     day.places.push(
@@ -300,7 +323,13 @@ export function createTripKml(trip: Pick<Trip, 'title' | 'days'>): string {
           .map((point) => `${point.lng},${point.lat},0`)
           .join(' '),
       );
-      extra(mark, { from: from.id, to: to.id, mode: route.mode });
+      extra(mark, {
+        from: from.id,
+        to: to.id,
+        mode: route.mode,
+        color: route.color,
+        hasStoredPath: route.path !== undefined,
+      });
     }
   }
   return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(document)}\n`;

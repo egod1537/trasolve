@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { GeoPoint } from '@/shared/types/mapTypes';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 import type { MapTool } from './measurementGeometry';
 
 export function useMeasurement() {
@@ -26,7 +27,11 @@ export function useMeasurement() {
       return;
     }
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !hasOpenDialog()
+      ) {
         event.preventDefault();
         selectTool('pan');
       }

@@ -133,7 +133,10 @@ const TripObjects = memo(function TripObjects({
   );
 });
 
-function renderMapStatus(status: Exclude<GoogleMapStatus, 'ready'>) {
+function renderMapStatus(
+  status: Exclude<GoogleMapStatus, 'ready'>,
+  retry: () => void,
+) {
   return (
     <div
       className="trip-map-status"
@@ -158,7 +161,7 @@ function renderMapStatus(status: Exclude<GoogleMapStatus, 'ready'>) {
               : L('map:mapCanvas.renderMapStatus.description.waitMoment')}
       </p>
       {status === 'error' && (
-        <button type="button" onClick={() => window.location.reload()}>
+        <button type="button" onClick={retry}>
           {L('common:action.retry')}
         </button>
       )}

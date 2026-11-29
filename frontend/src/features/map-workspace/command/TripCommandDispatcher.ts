@@ -6,6 +6,7 @@ import {
 import type { TripStore } from '@/features/map-workspace/store/TripStore';
 import type { TripCommand } from '@/features/map-workspace/command/TripCommand';
 import { TripHistory } from '@/features/map-workspace/command/TripHistory';
+import type { TripEntityIdChanges } from '../model/tripEntityIds';
 import { L } from '@/shared/i18n';
 
 type CommandOperation = {
@@ -57,6 +58,15 @@ export class TripCommandDispatcher {
   public resetHistory(): void {
     this.history.reset();
     this.publishHistorySnapshot();
+  }
+
+  public recordConfirmedChange(previous: Trip): void {
+    this.history.record(previous);
+    this.publishHistorySnapshot();
+  }
+
+  public remapHistoryIds(changes: TripEntityIdChanges): void {
+    this.history.remapIds(changes);
   }
 
   public execute(command: TripCommand): Promise<boolean> {

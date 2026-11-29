@@ -11,7 +11,6 @@ import { createTripViewMapper } from '@/entities/trip';
 import { useMapWorkspace } from '@/features/map-workspace/model/useMapWorkspace';
 import { useSelectedGooglePlace } from '@/features/place-editor';
 import { useTripEditController } from '@/features/map-workspace/hooks/useTrip';
-import { useTripHistoryShortcuts } from '@/features/map-workspace/hooks/useTripHistoryShortcuts';
 import { useTripHistoryState } from '@/features/map-workspace/hooks/useTripHistoryState';
 import { LayerPanel } from '@/features/map-workspace/components/layer-panel/LayerPanel';
 import { ReadonlyLayerPanel } from '@/features/map-workspace/components/layer-panel/ReadonlyLayerPanel';
@@ -79,7 +78,6 @@ function EditableMapWorkspace({
   const { canUndo, canRedo } = useTripHistoryState(controller);
   const ui = useMapWorkspace(trip, controller);
   const comparison = useRouteComparison(trip, controller, ui.selectDay);
-  useTripHistoryShortcuts(controller, comparison.view === null);
   const googlePlace = useSelectedGooglePlace();
   const sidebarRef = useRef<HTMLElement>(null);
   const comparisonSidebarRef = useRef<HTMLElement>(null);

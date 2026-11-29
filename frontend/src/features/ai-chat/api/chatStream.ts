@@ -13,9 +13,9 @@ import {
   notifyBillingChanged,
   withBillingMode,
 } from '@/shared/api/billingContext';
-import { readBillingError } from '@/shared/api/billingErrors';
 import { throwIfExternalApiDisabled } from '@/shared/api/externalApiDisabled';
 import { L } from '@/shared/i18n';
+import { ChatResponseError } from './chatResponseError';
 
 export async function streamChat(
   request: ChatRequest,
@@ -38,10 +38,7 @@ export async function streamChat(
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => null);
       throwIfExternalApiDisabled(body);
-      throw new Error(
-        readBillingError(body) ??
-          L('errors:chat.error.answerCouldNotBeRetrievedTry'),
-      );
+      throw new ChatResponseError(body);
     }
     if (
       !response.body ||
@@ -53,10 +50,7 @@ export async function streamChat(
       signal.throwIfAborted();
       const event = chatStreamEventSchema.parse(JSON.parse(data));
       if (event.type === 'error') {
-        throw new Error(
-          readBillingError({ error: event }) ??
-            L('errors:chat.error.answerCouldNotBeRetrievedTry'),
-        );
+        throw new ChatResponseError({ error: event });
       }
       onEvent(event);
       if (event.type === 'complete') {

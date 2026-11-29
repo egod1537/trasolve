@@ -34,21 +34,28 @@ function BillingSession({ children }: { children: ReactNode }) {
           setUserId(user?.id ?? null);
         }
       } catch {
-        if (!cancelled && current === revision) {
-          setUserId(null);
-        }
+        // Keep the last verified account on transient session check failures.
       }
     };
     const onChange = () => {
       void reload();
     };
+    const onRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        onChange();
+      }
+    };
     onChange();
     window.addEventListener(AUTH_SESSION_EVENT, onChange);
     window.addEventListener('focus', onChange);
+    window.addEventListener('online', onChange);
+    window.addEventListener('pageshow', onRestore);
     return () => {
       cancelled = true;
       window.removeEventListener(AUTH_SESSION_EVENT, onChange);
       window.removeEventListener('focus', onChange);
+      window.removeEventListener('online', onChange);
+      window.removeEventListener('pageshow', onRestore);
     };
   }, []);
   return (

@@ -12,6 +12,12 @@ import type {
   useMapWorkspace,
 } from '@/features/map-workspace/model/useMapWorkspace';
 import type { useSelectedGooglePlace } from '@/features/place-editor';
+import {
+  createRemoveDayCommand,
+  createRemovePlaceCommand,
+  createRemovePlacesCommand,
+} from '../command/tripCommands';
+import { persistTripDeletion } from '../controller/persistTripDeletion';
 
 type MapUi = ReturnType<typeof useMapWorkspace>;
 type GooglePlaceSelection = ReturnType<typeof useSelectedGooglePlace>;
@@ -122,13 +128,12 @@ export function useMapWorkspaceActions(
     [closeGooglePlace, controller],
   );
   const removeTripPlace = useCallback(
-    async (placeId: string) => {
-      const saved = await controller.removePlace(placeId);
-      if (saved) {
-        clearPlaceSelection();
-      }
-      return saved;
-    },
+    (placeId: string) =>
+      persistTripDeletion(
+        controller,
+        createRemovePlaceCommand(placeId),
+        clearPlaceSelection,
+      ),
     [clearPlaceSelection, controller],
   );
   const addLayer = useCallback(
@@ -141,7 +146,8 @@ export function useMapWorkspaceActions(
     [controller],
   );
   const removeDay = useCallback(
-    (dayId: string) => controller.removeDay(dayId),
+    (dayId: string) =>
+      persistTripDeletion(controller, createRemoveDayCommand(dayId)),
     [controller],
   );
   const renameTrip = useCallback(
@@ -206,7 +212,8 @@ export function useMapWorkspaceActions(
     [controller],
   );
   const removeSelectedPlaces = useCallback(
-    (placeIds: readonly string[]) => controller.removePlaces(placeIds),
+    (placeIds: readonly string[]) =>
+      persistTripDeletion(controller, createRemovePlacesCommand(placeIds)),
     [controller],
   );
 

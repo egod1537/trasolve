@@ -306,3 +306,49 @@
   line-height: 1.4;
   text-align: center;
 }
+
+.place-time-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+.place-time-fields label {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.place-time-fields input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.place-time-duration-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.place-time-fields button,
+.place-time-fields [role='alert'] {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.place-time-fields [role='alert'] {
+  margin: 0;
+  color: var(--color-danger);
+}

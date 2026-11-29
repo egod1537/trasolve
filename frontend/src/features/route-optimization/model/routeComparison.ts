@@ -34,6 +34,7 @@ export type RouteComparisonView = {
   onExit: () => void;
   onApply: () => void;
   onConfirmApply: () => void;
+  onVerify?: () => void;
   onCancelApply: () => void;
 };
 

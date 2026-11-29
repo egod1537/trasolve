@@ -170,6 +170,12 @@
   background: var(--color-danger-soft);
 }
 
+.header-profile-menu-error {
+  margin: 4px 10px 6px;
+  color: var(--color-danger);
+  font-size: 12px;
+}
+
 .header-profile-menu-divider {
   height: 1px;
   margin: 6px 4px;

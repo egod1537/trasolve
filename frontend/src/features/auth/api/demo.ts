@@ -4,13 +4,16 @@ import {
   demoStatusSchema,
   type DemoStatus,
 } from '@trasolve/shared';
-import { AUTH_SESSION_EVENT } from '@/shared/api/authEvents';
+import { notifyAuthSessionChanged } from '@/shared/api/authEvents';
+
+const DEMO_STATUS_TIMEOUT_MS = 5000;
 
 export async function fetchDemoStatus(): Promise<DemoStatus> {
   const response = await fetch(API_ROUTES.authDemo, {
     cache: 'no-store',
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(DEMO_STATUS_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error('Demo status request failed.');
@@ -37,6 +40,6 @@ export async function enterDemo(
     throw new Error('Demo entry request failed.');
   }
   const result = demoEnterResponseSchema.parse(await response.json());
-  window.dispatchEvent(new Event(AUTH_SESSION_EVENT));
+  notifyAuthSessionChanged();
   return result;
 }

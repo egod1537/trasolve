@@ -34,6 +34,9 @@ export type GoogleMapProps = MapEvents & {
   polylines?: readonly MapPolyline[];
   onReady?: (map: MapHandle) => void;
   onError?: (error: Error) => void;
-  renderStatus?: (status: Exclude<GoogleMapStatus, 'ready'>) => ReactNode;
+  renderStatus?: (
+    status: Exclude<GoogleMapStatus, 'ready'>,
+    retry: () => void,
+  ) => ReactNode;
   children?: ReactNode;
 };

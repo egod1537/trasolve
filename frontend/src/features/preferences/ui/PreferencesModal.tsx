@@ -28,9 +28,10 @@ const THEME_ICON_PATHS: Record<ThemeMode, string> = {
 
 type Props = {
   onClose: () => void;
+  onBeforeReload?: () => Promise<void>;
 };
 
-export function PreferencesModal({ onClose }: Props) {
+export function PreferencesModal({ onClose, onBeforeReload }: Props) {
   const L = useL();
   useScreenView(ANALYTICS_SCREENS.preferences);
   const { themeMode, setThemeMode } = useTheme();
@@ -40,12 +41,33 @@ export function PreferencesModal({ onClose }: Props) {
   const languageId = useId();
   const currentThemeLabel = getThemeLabel(L, themeMode);
 
+  const confirmReload = async () => {
+    try {
+      await onBeforeReload?.();
+      return true;
+    } catch {
+      setLanguageError(
+        L('map:tripEditController.runSave.error.failedSaveTrip'),
+      );
+      return false;
+    }
+  };
+
   const handleLanguageChange = async (language: Language): Promise<void> => {
     setChangingLanguage(true);
     setLanguageError(null);
+    const previousLanguage = getLanguage();
+    const reloadExpected = requiresGoogleMapsReload(language);
     try {
+      if (reloadExpected && !(await confirmReload())) {
+        return;
+      }
       await setLanguage(language);
       if (requiresGoogleMapsReload(language)) {
+        if (!reloadExpected && !(await confirmReload())) {
+          await setLanguage(previousLanguage);
+          return;
+        }
         window.location.reload();
       }
     } catch {

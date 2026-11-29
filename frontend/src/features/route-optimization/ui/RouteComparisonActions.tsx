@@ -49,13 +49,19 @@ export function RouteComparisonActions({
         {L('common:action.close')}
       </Button>
       <Button
-        data-tutorial="optimize-result"
+        data-tutorial={comparison.onVerify ? undefined : 'optimize-result'}
         variant="primary"
         loading={comparison.applying}
-        disabled={comparison.applying || comparison.stale}
-        onClick={comparison.onApply}
+        disabled={
+          comparison.applying || (!comparison.onVerify && comparison.stale)
+        }
+        onClick={comparison.onVerify ?? comparison.onApply}
       >
-        {L('routeOptimization:routeOptimizationModal.action.applyThisResult')}
+        {comparison.onVerify
+          ? L('common:action.refresh')
+          : L(
+              'routeOptimization:routeOptimizationModal.action.applyThisResult',
+            )}
       </Button>
     </div>
   );

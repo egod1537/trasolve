@@ -61,7 +61,7 @@ export class TokenMeter {
   public async run<T>(
     request: IncomingMessage,
     action: TokenAction,
-    operation: () => Promise<T>,
+    operation: (userId: string) => Promise<T>,
     locationCount?: number,
   ): Promise<T> {
     validateBillingRequest(request);
@@ -75,11 +75,11 @@ export class TokenMeter {
     }
     if (await this.currentUser.isDemo(request)) {
       await this.currentUser.markDemoActivity(request);
-      return operation();
+      return operation(userId);
     }
     const owner = this.billing.owner(userId, isPaymentDebugRequested(request));
     if (this.billing.isUsageUnlimited(owner, isTokenDebugRequested(request))) {
-      return operation();
+      return operation(userId);
     }
     const quote =
       action === 'optimize'
@@ -91,13 +91,13 @@ export class TokenMeter {
     let calls: ModelTokenUsage[] | undefined;
     try {
       if (action === 'chat') {
-        const measured = await collectChatUsage(operation);
+        const measured = await collectChatUsage(() => operation(userId));
         calls = measured.calls;
         actualAmount = this.billing.pricing.chatCost(calls);
         succeeded = true;
         return measured.result;
       }
-      const result = await operation();
+      const result = await operation(userId);
       succeeded = true;
       return result;
     } finally {
@@ -167,6 +167,16 @@ export class BillingHttpService {
       }
       if (demo) {
         throw new BillingError('PAYMENT_DEBUG_DISABLED', 403);
+      }
+      const status = /^\/orders\/([a-f0-9-]+)$/.exec(path);
+      if (status) {
+        this.method(request, 'GET');
+        const order = await this.billing.getOrderStatus(
+          owner,
+          z.uuid().parse(status[1]),
+        );
+        send(response, 200, order);
+        return;
       }
       this.method(request, 'POST');
       validateBillingRequest(request);

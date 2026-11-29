@@ -1,4 +1,5 @@
 import { memo, type RefObject } from 'react';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 import type { Measurement } from '../measurement/useMeasurement';
 import { MeasurementPanel } from '../measurement/MeasurementPanel';
 import { useViewCapture } from '../capture/useViewCapture';
@@ -34,7 +35,7 @@ type Props = {
     polylineIds: readonly string[],
     mode: TripPolylineMode,
   ) => Promise<boolean>;
-  onDeletePlaces: (placeIds: readonly string[]) => Promise<boolean>;
+  onDeletePlaces: (placeIds: readonly string[]) => Promise<DeletionOutcome>;
   onClearSelection: () => void;
 };
 

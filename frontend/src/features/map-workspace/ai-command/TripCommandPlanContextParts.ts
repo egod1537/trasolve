@@ -41,15 +41,17 @@ export function createTripCommandPlanSystemMessages(
     return null;
   }
   const total = parts.length;
-  // One instruction message plus the parts, leaving room for at least one
-  // conversation message in the same request.
-  if (2 + total > CHAT_LIMITS.messages - 1) {
+  const instructions = `Current tripContext is split into ${total} following system messages labelled "Trip context part i/${total}". Combine the sections from all parts. Rows keep their exact id strings. To reconstruct a place memo, concatenate the placeMemos text chunks with that placeId in ascending part order, with no separator.`;
+  const combined = `${TRIP_COMMAND_PLAN_SYSTEM_PROMPT}\n\n${instructions}`;
+  const prelude =
+    combined.length <= CHAT_LIMITS.messageLength
+      ? [combined]
+      : [TRIP_COMMAND_PLAN_SYSTEM_PROMPT, instructions];
+  if (prelude.length + total >= CHAT_LIMITS.messages) {
     return null;
   }
-  const instructions = `Current tripContext is split into ${total} following system messages labelled "Trip context part i/${total}". Combine the sections from all parts. Rows keep their exact id strings. To reconstruct a place memo, concatenate the placeMemos text chunks with that placeId in ascending part order, with no separator.`;
   const messages = [
-    TRIP_COMMAND_PLAN_SYSTEM_PROMPT,
-    instructions,
+    ...prelude,
     ...parts.map(
       (part, index) =>
         `Trip context part ${index + 1}/${total}\n${JSON.stringify(part)}`,

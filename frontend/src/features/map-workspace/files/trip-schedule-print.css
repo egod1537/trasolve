@@ -126,13 +126,19 @@ a {
   font-size: 9pt;
 }
 .schedule-stay {
+  display: grid;
+  gap: 0.5mm;
   flex: 0 0 auto;
-  max-width: 30mm;
+  max-width: 36mm;
   padding: 1mm 2mm;
   border-radius: 2mm;
   background: #f0f4f8;
   color: #536075;
   font-size: 9pt;
+}
+.schedule-stay > span {
+  font-size: 8pt;
+  overflow-wrap: anywhere;
 }
 .schedule-memo {
   margin: 3mm 0 0 21mm;

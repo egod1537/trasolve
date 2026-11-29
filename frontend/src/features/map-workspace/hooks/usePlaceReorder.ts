@@ -1,4 +1,5 @@
 import { useEventCallback } from '@/shared/lib/useEventCallback';
+import { TRIP_DAY_MAX_PLACES } from '@trasolve/shared';
 import {
   useCallback,
   useEffect,
@@ -10,6 +11,10 @@ import {
   type RefObject,
 } from 'react';
 import type { TripDay } from '@/entities/trip';
+import {
+  isPointerInsideLayerList,
+  type LayerDragPoint,
+} from './layerDragBounds';
 
 const autoScrollEdge = 48;
 const maximumAutoScrollSpeed = 12;
@@ -22,7 +27,6 @@ export type PlaceDragState = {
   startY: number;
   currentX: number;
   currentY: number;
-  sourceHeight: number;
   sourceIndex: number;
   targetIndex: number;
 };
@@ -48,14 +52,11 @@ function getPreviewOffset(element: HTMLElement): number {
 }
 
 function getTarget(
-  container: HTMLElement | null,
-  placeId: string,
+  container: HTMLElement,
+  drag: Pick<PlaceDragState, 'sourceDayId' | 'placeId'>,
   pointerY: number,
   days: TripDay[],
 ): PlaceDropTarget | null {
-  if (!container) {
-    return null;
-  }
   const daySections = Array.from(
     container.querySelectorAll<HTMLElement>('.trip-day'),
   );
@@ -85,34 +86,32 @@ function getTarget(
       return distance < nearestDistance ? section : nearest;
     });
   const dayId = targetDay.dataset.dayId;
-  if (!dayId) {
+  const day = days.find((entry) => entry.id === dayId);
+  if (
+    !day ||
+    (day.id !== drag.sourceDayId && day.places.length >= TRIP_DAY_MAX_PLACES)
+  ) {
     return null;
   }
   const rows = Array.from(
     targetDay.querySelectorAll<HTMLElement>('[data-place-id]'),
-  ).filter((row) => row.dataset.placeId !== placeId);
+  ).filter((row) => row.dataset.placeId !== drag.placeId);
   const layerList =
     targetDay.querySelector<HTMLOListElement>('.trip-layer-list');
   if (layerList?.hidden) {
     return {
-      dayId,
-      index:
-        days
-          .find((day) => day.id === dayId)
-          ?.places.filter((place) => place.id !== placeId).length ?? 0,
+      dayId: day.id,
+      index: day.places.filter((place) => place.id !== drag.placeId).length,
     };
   }
   const beforeIndex = rows.findIndex((row) => {
     const rect = row.getBoundingClientRect();
     return pointerY < rect.top + rect.height / 2;
   });
-  return { dayId, index: beforeIndex < 0 ? rows.length : beforeIndex };
+  return { dayId: day.id, index: beforeIndex < 0 ? rows.length : beforeIndex };
 }
 
-function autoScroll(container: HTMLElement | null, pointerY: number): void {
-  if (!container) {
-    return;
-  }
+function autoScroll(container: HTMLElement, pointerY: number): void {
   const rect = container.getBoundingClientRect();
   const above = rect.top + autoScrollEdge - pointerY;
   const below = pointerY - (rect.bottom - autoScrollEdge);
@@ -132,8 +131,7 @@ function autoScroll(container: HTMLElement | null, pointerY: number): void {
 export function usePlaceReorder({ days, scrollRef, onMovePlace }: Options) {
   const [dragState, setDragState] = useState<PlaceDragState | null>(null);
   const dragStateRef = useRef<PlaceDragState | null>(null);
-  const pointerXRef = useRef(0);
-  const pointerYRef = useRef(0);
+  const pointer = useRef<LayerDragPoint>({ clientX: 0, clientY: 0 });
   const capturedHandleRef = useRef<HTMLButtonElement | null>(null);
   const draggedElementRef = useRef<HTMLElement | null>(null);
   const frameRef = useRef(0);
@@ -178,8 +176,7 @@ export function usePlaceReorder({ days, scrollRef, onMovePlace }: Options) {
       capturedHandleRef.current = event.currentTarget;
       draggedElementRef.current =
         event.currentTarget.closest<HTMLElement>('.trip-layer-item');
-      pointerXRef.current = event.clientX;
-      pointerYRef.current = event.clientY;
+      pointer.current = { clientX: event.clientX, clientY: event.clientY };
       updateDragState({
         sourceDayId: dayId,
         targetDayId: dayId,
@@ -188,10 +185,6 @@ export function usePlaceReorder({ days, scrollRef, onMovePlace }: Options) {
         startY: event.clientY,
         currentX: event.clientX,
         currentY: event.clientY,
-        sourceHeight:
-          event.currentTarget
-            .closest<HTMLElement>('.trip-layer-item')
-            ?.getBoundingClientRect().height ?? 0,
         sourceIndex,
         targetIndex: sourceIndex,
       });
@@ -205,8 +198,7 @@ export function usePlaceReorder({ days, scrollRef, onMovePlace }: Options) {
       }
       event.preventDefault();
       event.stopPropagation();
-      pointerXRef.current = event.clientX;
-      pointerYRef.current = event.clientY;
+      pointer.current = { clientX: event.clientX, clientY: event.clientY };
     },
     [],
   );
@@ -218,15 +210,13 @@ export function usePlaceReorder({ days, scrollRef, onMovePlace }: Options) {
       }
       event.preventDefault();
       event.stopPropagation();
-      const target = getTarget(
-        scrollRef.current,
-        current.placeId,
-        event.clientY,
-        days,
-      );
+      const list = scrollRef.current;
+      const target =
+        commit && isPointerInsideLayerList(list, event)
+          ? getTarget(list, current, event.clientY, days)
+          : null;
       cancelDrag();
       if (
-        commit &&
         target &&
         (target.dayId !== current.sourceDayId ||
           target.index !== current.sourceIndex)
@@ -287,44 +277,32 @@ export function usePlaceReorder({ days, scrollRef, onMovePlace }: Options) {
       if (!current) {
         return;
       }
-      autoScroll(scrollRef.current, pointerYRef.current);
-      const target = getTarget(
-        scrollRef.current,
-        current.placeId,
-        pointerYRef.current,
-        days,
+      const list = scrollRef.current;
+      const position = pointer.current;
+      const inside = isPointerInsideLayerList(list, position);
+      if (inside) {
+        autoScroll(list, position.clientY);
+      }
+      const target = inside
+        ? getTarget(list, current, position.clientY, days)
+        : null;
+      const next = {
+        ...current,
+        currentX: position.clientX,
+        currentY: position.clientY,
+        targetDayId: target?.dayId ?? current.sourceDayId,
+        targetIndex: target?.index ?? current.sourceIndex,
+      };
+      dragStateRef.current = next;
+      draggedElementRef.current?.style.setProperty(
+        '--layer-preview-offset',
+        `${next.currentY - next.startY}px`,
       );
-      if (target) {
-        const next = {
-          ...current,
-          currentX: pointerXRef.current,
-          currentY: pointerYRef.current,
-          targetDayId: target.dayId,
-          targetIndex: target.index,
-        };
-        dragStateRef.current = next;
-        const sourceDayIndex = days.findIndex(
-          (day) => day.id === next.sourceDayId,
-        );
-        const targetDayIndex = days.findIndex(
-          (day) => day.id === next.targetDayId,
-        );
-        const parentOffset =
-          sourceDayIndex >= 0 &&
-          targetDayIndex >= 0 &&
-          sourceDayIndex > targetDayIndex
-            ? next.sourceHeight
-            : 0;
-        draggedElementRef.current?.style.setProperty(
-          '--layer-preview-offset',
-          `${next.currentY - next.startY - parentOffset}px`,
-        );
-        if (
-          target.dayId !== current.targetDayId ||
-          target.index !== current.targetIndex
-        ) {
-          setDragState(next);
-        }
+      if (
+        next.targetDayId !== current.targetDayId ||
+        next.targetIndex !== current.targetIndex
+      ) {
+        setDragState(next);
       }
       frameRef.current = requestAnimationFrame(updatePreview);
     };

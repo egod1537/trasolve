@@ -13,6 +13,8 @@ type EditTripSessionProps = {
   trip: Trip;
   repository: TripRepository;
   onOpenTripPicker: () => void;
+  onSelectTrip: (trip: Trip) => void;
+  onTripUnavailable: (tripId: string) => void;
   debugMode: boolean;
 };
 
@@ -36,6 +38,8 @@ export function TripSession(props: TripSessionProps) {
       trip={props.trip}
       repository={props.repository}
       onOpenTripPicker={props.onOpenTripPicker}
+      onSelectTrip={props.onSelectTrip}
+      onTripUnavailable={props.onTripUnavailable}
       debugMode={props.debugMode}
     />
   );
@@ -45,6 +49,8 @@ function EditTripSession({
   trip,
   repository,
   onOpenTripPicker,
+  onSelectTrip,
+  onTripUnavailable,
   debugMode,
 }: EditTripSessionProps) {
   useScreenView(ANALYTICS_SCREENS.mapWorkspace);
@@ -53,9 +59,8 @@ function EditTripSession({
     return {
       mode: 'edit' as const,
       store,
-      controller: new TripEditController(store, repository, {
-        debouncedAutosave: true,
-      }),
+      onSelectTrip,
+      controller: new TripEditController(store, repository),
     };
   });
   const destroyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -75,6 +80,35 @@ function EditTripSession({
       }, 0);
     };
   }, [application]);
+
+  useEffect(() => {
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    let listening = false;
+    const updateGuard = () => {
+      if (application.store.getState().status === 'unavailable') {
+        onTripUnavailable(trip.id);
+      }
+      const needsGuard = application.controller.hasUnconfirmedChanges;
+      if (needsGuard === listening) {
+        return;
+      }
+      listening = needsGuard;
+      if (listening) {
+        window.addEventListener('beforeunload', warnBeforeUnload);
+      } else {
+        window.removeEventListener('beforeunload', warnBeforeUnload);
+      }
+    };
+    const unsubscribe = application.store.subscribe(updateGuard);
+    updateGuard();
+    return () => {
+      unsubscribe();
+      window.removeEventListener('beforeunload', warnBeforeUnload);
+    };
+  }, [application, onTripUnavailable, trip.id]);
 
   return (
     <TripProvider value={application}>

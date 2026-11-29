@@ -8,7 +8,10 @@ import type {
   TripCommandPlanStepId,
 } from '@trasolve/shared';
 import { getPlace, searchPlaces } from '@/shared/api/places';
-import { TripCommandPlanError } from './TripCommandPlanError';
+import {
+  TripCommandPlanError,
+  retryableTripPlanLookupError,
+} from './TripCommandPlanError';
 import {
   matchesDestination,
   matchesPlaceLocality,
@@ -211,12 +214,15 @@ export async function lookupTripCommandPlanPlace(
     if (cause instanceof TripCommandPlanError) {
       throw cause;
     }
-    throw new TripCommandPlanError(
-      'unresolved_target',
-      L(
-        'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
-      ),
-      stepId,
+    throw (
+      retryableTripPlanLookupError(cause, stepId) ??
+      new TripCommandPlanError(
+        'unresolved_target',
+        L(
+          'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
+        ),
+        stepId,
+      )
     );
   }
 }

@@ -4,6 +4,7 @@ import { commandFingerprint } from './commandFingerprint';
 import { useRef } from 'react';
 import { CHAT_LIMITS, type ChatMessage } from '@trasolve/shared';
 import { sendChat } from '@/features/ai-chat';
+import { L } from '@/shared/i18n';
 import { useCommandBindings, useCommandRuntime } from './CommandProvider';
 import { useCommandSession } from './CommandSession';
 import { commandAiInstructions, readCommandProposal } from './commandAi';
@@ -19,17 +20,19 @@ export function AiCommands() {
           ...ctx.ui.selectedPlaceIds,
         ]),
       );
-      if (!context) {
-        throw new Error('CONTEXT_TOO_LARGE');
+      const instructions = commandAiInstructions(runtime.available, false);
+      if (
+        !context ||
+        context.length + instructions.length >= CHAT_LIMITS.messages
+      ) {
+        throw new Error(
+          L('ai:mapAiPanel.submitMessage.error.answerCouldNotBeRetrievedTry'),
+        );
       }
-      const system: ChatMessage[] = [
-        ...context,
-        ...commandAiInstructions(runtime.available, false),
-      ].map((content) => ({ role: 'system', content }));
+      const system: ChatMessage[] = [...context, ...instructions].map(
+        (content) => ({ role: 'system', content }),
+      );
       const remaining = CHAT_LIMITS.messages - system.length - 1;
-      if (remaining < 0) {
-        throw new Error('CONTEXT_TOO_LARGE');
-      }
       signal.throwIfAborted();
       const user: ChatMessage = { role: 'user', content: String(a.prompt) };
       const result = await sendChat(
@@ -46,7 +49,11 @@ export function AiCommands() {
       if (
         commandFingerprint(ctx.trip) !== commandFingerprint(ctx.currentTrip())
       ) {
-        throw new Error('STALE_TRIP');
+        throw new Error(
+          L(
+            'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.tripHasChangedSinceItWas',
+          ),
+        );
       }
       history.current = [...history.current, user, result.message].slice(
         -(CHAT_LIMITS.messages - 2),

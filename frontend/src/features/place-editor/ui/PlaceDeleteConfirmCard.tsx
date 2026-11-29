@@ -10,6 +10,7 @@ import {
 import { ANALYTICS_SCREENS, ANALYTICS_TARGETS } from '@trasolve/shared';
 import { useL } from '@/shared/i18n';
 import { trackEvent } from '@/shared/analytics';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 
 type Props = {
   id: string;
@@ -17,6 +18,8 @@ type Props = {
   anchorRef: RefObject<HTMLElement | null>;
   busy: boolean;
   confirmDisabled: boolean;
+  verifying: boolean;
+  error: string | null;
   onCancel: (restoreFocus: boolean) => void;
   onConfirm: () => void;
 };
@@ -54,6 +57,8 @@ export function PlaceDeleteConfirmCard({
   anchorRef,
   busy,
   confirmDisabled,
+  verifying,
+  error,
   onCancel,
   onConfirm,
 }: Props) {
@@ -164,7 +169,12 @@ export function PlaceDeleteConfirmCard({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || busy) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        hasOpenDialog() ||
+        busy
+      ) {
         return;
       }
       event.preventDefault();
@@ -172,7 +182,7 @@ export function PlaceDeleteConfirmCard({
       onCancel(true);
     };
     const handlePointerDown = (event: PointerEvent) => {
-      if (busy || !(event.target instanceof Node)) {
+      if (busy || hasOpenDialog() || !(event.target instanceof Node)) {
         return;
       }
       if (
@@ -222,6 +232,11 @@ export function PlaceDeleteConfirmCard({
           )}
         </p>
       </div>
+      {error && (
+        <p className="trip-place-mutation-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="place-delete-confirm-actions">
         <button
           ref={cancelButtonRef}
@@ -233,27 +248,38 @@ export function PlaceDeleteConfirmCard({
         </button>
         <button
           type="button"
-          className="is-destructive"
-          data-analytics-id={ANALYTICS_TARGETS.removePlace}
-          data-analytics-screen={ANALYTICS_SCREENS.placeDetail}
-          aria-label={L(
-            'place:placeDeleteConfirmCard.ariaLabel.removeFromCalendar',
-            { placeName: placeName },
-          )}
+          className={verifying ? undefined : 'is-destructive'}
+          data-analytics-id={
+            verifying ? undefined : ANALYTICS_TARGETS.removePlace
+          }
+          data-analytics-screen={
+            verifying ? undefined : ANALYTICS_SCREENS.placeDetail
+          }
+          aria-label={
+            verifying
+              ? L('common:action.refresh')
+              : L('place:placeDeleteConfirmCard.ariaLabel.removeFromCalendar', {
+                  placeName,
+                })
+          }
           aria-busy={busy}
           disabled={confirmDisabled}
           onClick={() => {
-            trackEvent({
-              eventType: 'button_click',
-              screen: ANALYTICS_SCREENS.placeDetail,
-              target: ANALYTICS_TARGETS.removePlace,
-            });
+            if (!verifying) {
+              trackEvent({
+                eventType: 'button_click',
+                screen: ANALYTICS_SCREENS.placeDetail,
+                target: ANALYTICS_TARGETS.removePlace,
+              });
+            }
             onConfirm();
           }}
         >
-          {busy
-            ? L('place:placeDeleteConfirmCard.action.deleting')
-            : L('common:action.delete')}
+          {verifying
+            ? L('common:action.refresh')
+            : busy
+              ? L('place:placeDeleteConfirmCard.action.deleting')
+              : L('common:action.delete')}
         </button>
       </div>
     </section>

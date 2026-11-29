@@ -45,7 +45,8 @@ export function useCommandBindings(handlers: CommandHandlers) {
             .filter(Boolean)
             .map((key) => [
               key,
-              (args, signal) => latest.current[key]!(args, signal),
+              (args, signal, execution) =>
+                latest.current[key]!(args, signal, execution),
             ]),
         ),
       ),

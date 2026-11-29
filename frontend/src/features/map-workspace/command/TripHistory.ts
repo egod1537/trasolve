@@ -1,4 +1,8 @@
 import type { Trip } from '@trasolve/shared';
+import {
+  mapTripEntityIds,
+  type TripEntityIdChanges,
+} from '../model/tripEntityIds';
 
 export class TripHistory {
   public constructor() {}
@@ -34,6 +38,16 @@ export class TripHistory {
   public commitRedo(current: Trip): void {
     this.future.pop();
     this.past.push(structuredClone(current));
+  }
+
+  public remapIds(changes: TripEntityIdChanges): void {
+    if (!Object.values(changes).some((ids) => ids.size > 0)) {
+      return;
+    }
+    const remap = (trip: Trip) =>
+      mapTripEntityIds(trip, (kind, id) => changes[kind].get(id) ?? id);
+    this.past = this.past.map(remap);
+    this.future = this.future.map(remap);
   }
 
   public reset(): void {

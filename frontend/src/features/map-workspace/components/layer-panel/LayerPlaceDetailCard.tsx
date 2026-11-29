@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 import type { PlaceStyle } from '@trasolve/shared';
 import type { TripDay, TripPlace } from '@/entities/trip';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 import { PlaceDetailContent } from '@/features/place-editor';
 import { useLayerDetailCardPlacement } from '@/features/map-workspace/components/layer-panel/LayerDetailCard';
 
@@ -26,7 +27,7 @@ type Props = {
   onUpdateMemo: (placeId: string, memo: string) => Promise<boolean>;
   onRename: (placeId: string, name: string) => Promise<boolean>;
   onUpdateStyle: (placeId: string, style: PlaceStyle) => void;
-  onRemove: (placeId: string) => Promise<boolean>;
+  onRemove: (placeId: string) => Promise<DeletionOutcome>;
 };
 
 export function LayerPlaceDetailCard({

@@ -63,12 +63,6 @@
   margin-top: 0;
 }
 
-.billing-result-dialog > .ui-button {
-  display: flex;
-  width: fit-content;
-  margin-left: auto;
-}
-
 .debug-token-toggle.ui-button {
   flex: none;
   gap: 5px;

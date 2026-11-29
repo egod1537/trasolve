@@ -4,6 +4,7 @@ import type {
   TripCommandPlanValidationErrorCode,
 } from '@trasolve/shared';
 import { L } from '@/shared/i18n';
+import { PlacesHttpError } from '@/shared/api/places';
 
 export class TripCommandPlanError extends Error {
   public constructor(
@@ -22,6 +23,26 @@ export class TripCommandPlanError extends Error {
       ...(this.stepId ? { stepId: this.stepId } : {}),
     };
   }
+}
+
+export function retryableTripPlanLookupError(
+  cause: unknown,
+  stepId?: TripCommandPlanStepId,
+): TripCommandPlanError | undefined {
+  const retryable =
+    cause instanceof PlacesHttpError
+      ? cause.status === 408 || cause.status === 429 || cause.status >= 500
+      : cause instanceof TypeError ||
+        (cause instanceof DOMException && cause.name === 'TimeoutError');
+  return retryable
+    ? new TripCommandPlanError(
+        'lookup_unavailable',
+        L(
+          'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
+        ),
+        stepId,
+      )
+    : undefined;
 }
 
 export function normalizeTripCommandPlanError(

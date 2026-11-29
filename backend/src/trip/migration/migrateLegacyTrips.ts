@@ -13,6 +13,7 @@ import { tripIdSchema, tripSchema, type Trip } from '@trasolve/shared';
 import type { QueryResultRow } from 'pg';
 import { z } from 'zod';
 import type { Database, DatabaseExecutor } from '../../database/database.js';
+import { isLocalTripDeletionMarker } from '../localTripRecord.js';
 import { PostgresTripRepository } from '../repositories/postgresTripRepository.js';
 import { createStoredTripV1 } from '../storedTrip.js';
 
@@ -311,6 +312,13 @@ async function readSourceTrips(
     } catch (cause) {
       throw new Error(`Cannot parse source Trip file ${filePath}.`, { cause });
     }
+    if (
+      isLocalTripDeletionMarker(raw) &&
+      tripIdSchema.safeParse(file.slice(0, -5)).success
+    ) {
+      ignoredEntries.push(file);
+      continue;
+    }
 
     let normalized: Trip;
     try {
@@ -360,7 +368,7 @@ async function readSourceTrips(
     });
   }
 
-  return { trips, ignoredEntries };
+  return { trips, ignoredEntries: ignoredEntries.sort() };
 }
 
 async function migrateInTransaction(

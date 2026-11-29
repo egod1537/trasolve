@@ -28,6 +28,7 @@ export function Header({
   const L = useL();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
   const actionsRef = useRef<HTMLDivElement>(null);
   const profileMenuId = useId();
   const showBuildMetadata =
@@ -68,11 +69,14 @@ export function Header({
 
   const handleLogout = async (): Promise<void> => {
     setLoggingOut(true);
+    setLogoutFailed(false);
     try {
       await onLogout();
+      setProfileMenuOpen(false);
+    } catch {
+      setLogoutFailed(true);
     } finally {
       setLoggingOut(false);
-      setProfileMenuOpen(false);
     }
   };
 
@@ -145,7 +149,10 @@ export function Header({
                 aria-controls={profileMenuOpen ? profileMenuId : undefined}
                 aria-busy={loggingOut}
                 disabled={loggingOut}
-                onClick={() => setProfileMenuOpen((current) => !current)}
+                onClick={() => {
+                  setLogoutFailed(false);
+                  setProfileMenuOpen((current) => !current);
+                }}
               >
                 <ProfileAvatar
                   displayName={profile.displayName}
@@ -187,6 +194,11 @@ export function Header({
                       ? L('auth:accountSettingsModal.action.loggingOut')
                       : L('common:action.signOut')}
                   </button>
+                  {logoutFailed && (
+                    <p className="header-profile-menu-error" role="alert">
+                      {L('map:layerBulkActionBar.text.taskFailed')}
+                    </p>
+                  )}
                 </div>
               )}
             </>

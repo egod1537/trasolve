@@ -10,6 +10,8 @@ import { PlaceTypeIcon } from './PlaceTypeIcon';
 export type SearchStatus = 'idle' | 'loading' | 'ready' | 'selecting' | 'error';
 
 type Props = {
+  id: string;
+  activeIndex: number;
   status: SearchStatus;
   error: string;
   suggestions: readonly PlaceAutocompleteSuggestion[];
@@ -17,6 +19,8 @@ type Props = {
 };
 
 export function PlaceSearchResults({
+  id,
+  activeIndex,
   status,
   error,
   suggestions,
@@ -25,7 +29,7 @@ export function PlaceSearchResults({
   const L = useL();
   return (
     <ScrollArea
-      id="map-place-search-results"
+      id={id}
       className="map-place-search-results"
       role="listbox"
       aria-label={L('place:mapSearchToolbar.ariaLabel.placeSearchResults')}
@@ -49,14 +53,15 @@ export function PlaceSearchResults({
       )}
       {!!suggestions.length && (
         <ul>
-          {suggestions.map((suggestion) => (
+          {suggestions.map((suggestion, index) => (
             <li key={suggestion.placeId}>
               <button
                 type="button"
+                id={`${id}-${index}`}
                 data-analytics-id={ANALYTICS_TARGETS.placeSelect}
                 data-analytics-screen={ANALYTICS_SCREENS.placeSearch}
                 role="option"
-                aria-selected="false"
+                aria-selected={index === activeIndex}
                 disabled={status === 'selecting'}
                 onClick={() => void onSelect(suggestion)}
               >

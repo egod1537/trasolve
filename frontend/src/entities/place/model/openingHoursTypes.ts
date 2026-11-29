@@ -7,9 +7,7 @@ export type OpeningStatusBase = {
   timeline?: PlaceOpeningTimeline;
 };
 
-export type PlaceOpeningTimeline = {
-  startText: string;
-  endText: string;
+export type PlaceOpeningTimeline = PlaceOpeningTimelineRange & {
   state: 'open' | 'closing-soon' | 'before-open' | 'closed';
   progress?: number;
 };

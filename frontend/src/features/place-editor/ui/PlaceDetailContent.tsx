@@ -2,6 +2,7 @@ import { ScrollArea } from '@/shared/ui/ScrollArea';
 import { MapPopupCardShell } from '@/shared/ui/map/MapPopupCardShell';
 import { SideDetailCard } from '@/shared/ui/map/SideDetailCard';
 import { PlaceTimeTimeline } from './PlaceTimeTimeline';
+import { PlaceDurationControl } from './PlaceDurationControl';
 import { PlaceDeleteConfirmCard } from './PlaceDeleteConfirmCard';
 import { PlaceOpeningHours } from './PlaceOpeningHours';
 import { PlaceOpeningHoursDetails } from './PlaceOpeningHoursDetails';
@@ -30,9 +31,15 @@ export function PlaceDetailContent(props: Props) {
     ...state
   } = usePlaceDetail(props);
   const { L, openingHours, openingHoursLoadState } = state;
-  if (openingHoursLoadState === 'loading') {
-    return null;
-  }
+  const deleteConflict = state.deleteStatus === 'conflict';
+  const deleteError =
+    state.deleteStatus === 'idle' || state.removing
+      ? null
+      : deleteConflict
+        ? L(
+            'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.tripHasChangedSinceItWas',
+          )
+        : L('map:tripEditController.runSave.error.failedSaveTrip');
   return (
     <div
       ref={cardGroupRef}
@@ -68,10 +75,7 @@ export function PlaceDetailContent(props: Props) {
               open={state.deleteConfirmOpen}
               confirmId={state.deleteConfirmId}
               disabled={state.disabled}
-              onOpen={() => {
-                state.setOpeningHoursDetailOpen(false);
-                state.setDeleteConfirmOpen(true);
-              }}
+              onOpen={state.openDeleteConfirmation}
             />
           ) : undefined
         }
@@ -114,6 +118,18 @@ export function PlaceDetailContent(props: Props) {
             }
           />
           <div className="trip-place-card-body">
+            {(state.canEditDuration ||
+              place.preferredDurationMinutes !== undefined) && (
+              <section className="trip-place-management-section">
+                <h3>{L('place:placeDetailContent.title.desiredStayTime')}</h3>
+                <PlaceDurationControl
+                  preferredDurationMinutes={place.preferredDurationMinutes}
+                  editable={state.canEditDuration}
+                  disabled={state.disabled || state.timeSubmitting}
+                  onChange={state.savePreferredDuration}
+                />
+              </section>
+            )}
             <PlaceDetailMemo
               place={place}
               canEditMemo={state.canEditMemo}
@@ -131,7 +147,7 @@ export function PlaceDetailContent(props: Props) {
               place={place}
               googlePlace={state.googlePlace}
             />
-            {mutationError && (
+            {mutationError && !(state.deleteConfirmOpen && deleteError) && (
               <p className="trip-place-mutation-error" role="alert">
                 {mutationError}
               </p>
@@ -159,9 +175,11 @@ export function PlaceDetailContent(props: Props) {
           placeName={place.name}
           anchorRef={mainCardRef}
           busy={state.removing}
-          confirmDisabled={state.disabled}
+          confirmDisabled={state.disabled || deleteConflict}
+          verifying={state.deleteStatus === 'unknown_commit'}
+          error={deleteError}
           onCancel={state.closeDeleteConfirmation}
-          onConfirm={() => void state.confirmRemove()}
+          onConfirm={state.confirmRemove}
         />
       )}
     </div>

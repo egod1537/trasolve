@@ -2,11 +2,22 @@ import {
   reportTripPlanDiagnostic,
   type TripPlanDiagnosticSink,
 } from './TripCommandPlanDiagnostics';
-import type { TripCommandPlan } from '@trasolve/shared';
+import type {
+  PlaceAutocompleteResponse,
+  PlaceDetails,
+  TripCommandPlan,
+} from '@trasolve/shared';
 import { getPlace, searchPlaces } from '@/shared/api/places';
 import { L } from '@/shared/i18n';
-import { TripCommandPlanError } from './TripCommandPlanError';
+import {
+  TripCommandPlanError,
+  retryableTripPlanLookupError,
+} from './TripCommandPlanError';
 import { classifyTripDayIntent } from './TripCommandPlanDayCount';
+import {
+  isValidItineraryDuration,
+  readLocalizedItineraryRequest,
+} from './TripCommandPlanItineraryRequest';
 import {
   normalizePlaceLabel,
   normalizeAdministrativeRegionLabel,
@@ -14,32 +25,35 @@ import {
   type VerifiedDestination,
 } from './TripCommandPlanPlaceMatch';
 
+type RequestedDestination = { destination: string; qualifier?: string };
+type PlaceSuggestion = PlaceAutocompleteResponse['suggestions'][number];
+
 /** Explicit duration syntax only; season adjectives never become invented dates. */
 export function readExplicitTripRequest(
   text: string | undefined,
-): { destination: string; days: number } | undefined {
-  const request = text
-    ?.trim()
-    .replace(
-      /^(?:현재\s*)?(?:(?:이|빈|새)\s+)?(?:여행|일정|지도)에(?:다가)?\s+/u,
-      '',
-    );
-  const match = /^([^\n,;!?]+?)\s+(?:(\d+)\s*박\s*)?(\d+)\s*일(?:\s|$)/u.exec(
-    request ?? '',
+): RequestedDestination | undefined {
+  const request = text?.normalize('NFKC').trim() ?? '';
+  const localized = readLocalizedItineraryRequest(request);
+  if (localized) {
+    return localized.destination &&
+      isValidItineraryDuration(localized.days, localized.nights)
+      ? { destination: localized.destination, qualifier: localized.qualifier }
+      : undefined;
+  }
+  const korean = request.replace(
+    /^(?:현재\s*)?(?:(?:이|빈|새)\s+)?(?:여행|일정|지도)에(?:다가)?\s+/u,
+    '',
   );
-  if (!match) {
-    return undefined;
-  }
-  const days = Number(match[3]);
-  if (
-    !Number.isSafeInteger(days) ||
-    days < 1 ||
-    days > 20 ||
-    (match[2] && Number(match[2]) + 1 !== days)
-  ) {
-    return undefined;
-  }
-  return { destination: match[1].trim(), days };
+  const match = /^([^\n,;!?]+?)\s+(?:(\d+)\s*박\s*)?(\d+)\s*일(?:\s|$)/u.exec(
+    korean,
+  );
+  return match &&
+    isValidItineraryDuration(
+      Number(match[3]),
+      match[2] ? Number(match[2]) : undefined,
+    )
+    ? { destination: match[1].trim() }
+    : undefined;
 }
 export function destinationError(): TripCommandPlanError {
   return new TripCommandPlanError(
@@ -73,11 +87,7 @@ export async function resolvePlanDestination(
   // before any lookup. This resolver checks destination identity only.
   let destination: VerifiedDestination;
   try {
-    destination = await lookupDestination(
-      explicit.destination,
-      signal,
-      onDiagnostic,
-    );
+    destination = await lookupDestination(explicit, signal, onDiagnostic);
   } catch (cause) {
     if (!(cause instanceof TripCommandPlanError)) {
       reportTripPlanDiagnostic(onDiagnostic, {
@@ -86,7 +96,7 @@ export async function resolvePlanDestination(
         reason: 'lookup_request_failed',
       });
     }
-    throw cause;
+    throw retryableTripPlanLookupError(cause) ?? cause;
   }
   for (const [index, op] of plan.operations.entries()) {
     if (op.op !== 'add_place' || op.source.kind !== 'search') {
@@ -109,84 +119,50 @@ export async function resolvePlanDestination(
   return destination;
 }
 async function lookupDestination(
-  query: string,
+  { destination: query, qualifier }: RequestedDestination,
   signal?: AbortSignal,
   onDiagnostic?: TripPlanDiagnosticSink,
 ): Promise<VerifiedDestination> {
-  // The expectation comes from the user's request, never Plan.locality.
-  const response = await searchPlaces(query, { signal });
-  const cities = response.suggestions.filter((p) =>
-    p.types.some((t) =>
-      ['locality', 'postal_town', 'administrative_area_level_1'].includes(t),
-    ),
+  const search = qualifier ? `${query}, ${qualifier}` : query;
+  const response = await searchPlaces(search, { signal });
+  const { candidate, enclosing, candidateCount } = selectDestinationCandidate(
+    response.suggestions,
+    query,
+    onDiagnostic,
   );
-  const unique = [...new Map(cities.map((p) => [p.placeId, p])).values()];
-  // A city and its surrounding region are separate Places. Select only a
-  // unique label match to the frozen user request, never the first result.
-  // Details below must still independently prove the requested geography.
-  const exact = unique.filter(
-    (p) => normalizePlaceLabel(p.text) === normalizePlaceLabel(query),
-  );
-  const matching = exact.length
-    ? exact
-    : unique.filter((p) => {
-        const kind = p.types.some(
-          (t) => t === 'locality' || t === 'postal_town',
-        )
-          ? 'city'
-          : 'region';
-        return (
-          normalizeAdministrativeRegionLabel(p.text, kind) ===
-          normalizeAdministrativeRegionLabel(query, kind)
-        );
-      });
-  const selected = unique.length === 1 ? unique : matching;
-  if (selected.length !== 1) {
-    reportTripPlanDiagnostic(onDiagnostic, {
-      stage: 'destination',
-      outcome: 'rejected',
-      reason: 'destination_candidates',
-      autocompleteCount: response.suggestions.length,
-      candidateCount: unique.length,
-      matchCount: selected.length,
-    });
-    throw destinationError();
-  }
-  const candidate = selected[0];
   const languageCode = /[가-힣]/u.test(query)
     ? 'ko'
     : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query)
       ? 'ja'
       : 'en';
-  const city = await getPlace(candidate.placeId, { signal, languageCode });
-  const kind = candidate.types.some(
-    (t) => t === 'locality' || t === 'postal_town',
-  )
-    ? 'city'
-    : 'region';
+  const [city, enclosingRegion] = await Promise.all([
+    getPlace(candidate.placeId, { signal, languageCode }),
+    enclosing && getPlace(enclosing.placeId, { signal, languageCode }),
+  ]);
+  const kind = isLocality(candidate) ? 'city' : 'region';
   // The frozen request text is the authority. Neither a search label nor an ID
   // is proof that the returned Details describe the user's destination.
   const requestedRegion = normalizeAdministrativeRegionLabel(query, kind);
   const matchesRequest = (label: string): boolean =>
     requestedRegion.length > 0 &&
     normalizeAdministrativeRegionLabel(label, kind) === requestedRegion;
-  const names =
-    city.regions
-      ?.filter((r) => r.kind === kind)
-      .flatMap((r) => r.names)
-      .filter(matchesRequest) ?? [];
+  const names = regionNames(city, kind).filter(matchesRequest);
   if (
     city.id !== candidate.placeId ||
     !city.countryCode ||
     !city.address?.trim() ||
     !matchesRequest(city.name) ||
-    !names.length
+    !names.length ||
+    (qualifier && !matchesQualifier(city, qualifier)) ||
+    (enclosing &&
+      (!enclosingRegion ||
+        !isInVerifiedRegion(city, enclosingRegion, enclosing.placeId)))
   ) {
     reportTripPlanDiagnostic(onDiagnostic, {
       stage: 'destination',
       outcome: 'rejected',
       reason: 'destination_details',
-      candidateCount: unique.length,
+      candidateCount,
       matchCount: 0,
       identityMatch: city.id === candidate.placeId,
       countryPresent: !!city.countryCode,
@@ -196,68 +172,19 @@ async function lookupDestination(
     });
     throw destinationError();
   }
-  const english = await getPlace(candidate.placeId, {
+  const versions = await getDestinationLanguages(
+    city,
+    languageCode,
     signal,
-    languageCode: 'en',
-  });
-  if (
-    city.id !== candidate.placeId ||
-    english.id !== city.id ||
-    !city.countryCode ||
-    city.countryCode !== english.countryCode ||
-    !city.address?.trim() ||
-    city.location.lat !== english.location.lat ||
-    city.location.lng !== english.location.lng
-  ) {
-    reportTripPlanDiagnostic(onDiagnostic, {
-      stage: 'destination',
-      outcome: 'rejected',
-      reason: 'destination_translations',
-    });
-    throw destinationError();
-  }
-  const japanese = await getPlace(candidate.placeId, {
-    signal,
-    languageCode: 'ja',
-  });
-  if (
-    japanese.id !== city.id ||
-    japanese.countryCode !== city.countryCode ||
-    japanese.location.lat !== city.location.lat ||
-    japanese.location.lng !== city.location.lng
-  ) {
-    reportTripPlanDiagnostic(onDiagnostic, {
-      stage: 'destination',
-      outcome: 'rejected',
-      reason: 'destination_translations',
-    });
-    throw destinationError();
-  }
-  const aliases = [
-    query,
-    city.name,
-    english.name,
-    japanese.name,
-    ...[city, english, japanese].flatMap(
-      (p) =>
-        p.regions?.filter((r) => r.kind === kind).flatMap((r) => r.names) ?? [],
-    ),
-    ...names,
-    ...[city, english, japanese].flatMap(
-      (p) =>
-        p.regions
-          ?.filter((r) => r.kind === 'country')
-          .flatMap((r) => r.names) ?? [],
-    ),
+    onDiagnostic,
+  );
+  const verifiedNames = [
+    ...new Set([query, ...versions.flatMap((p) => regionNames(p, kind))]),
   ];
   const localityAliases = [
-    query,
-    city.name,
-    english.name,
-    japanese.name,
-    ...names,
+    ...new Set([...verifiedNames, ...versions.map((p) => p.name)]),
   ];
-  if (!addressIncludesDestination(city.address!, localityAliases, kind)) {
+  if (!addressIncludesDestination(city.address, localityAliases, kind)) {
     reportTripPlanDiagnostic(onDiagnostic, {
       stage: 'destination',
       outcome: 'rejected',
@@ -269,18 +196,154 @@ async function lookupDestination(
     stage: 'destination',
     outcome: 'resolved',
     reason: 'destination_details',
-    candidateCount: unique.length,
+    candidateCount,
     matchCount: 1,
   });
   return Object.freeze({
     requestedLabel: query,
     languageCode,
-    countryCode: city.countryCode!,
+    countryCode: city.countryCode,
     kind,
-    names: Object.freeze([...new Set([query, ...names])]),
-    aliases: Object.freeze(aliases),
+    names: Object.freeze(verifiedNames),
+    aliases: Object.freeze([
+      ...localityAliases,
+      ...versions.flatMap((p) => regionNames(p, 'country')),
+    ]),
     localityAliases: Object.freeze(localityAliases),
   });
+}
+
+function selectDestinationCandidate(
+  suggestions: readonly PlaceSuggestion[],
+  query: string,
+  onDiagnostic: TripPlanDiagnosticSink | undefined,
+): {
+  candidate: PlaceSuggestion;
+  enclosing?: PlaceSuggestion;
+  candidateCount: number;
+} {
+  const places = suggestions.filter(
+    (p) => isLocality(p) || p.types.includes('administrative_area_level_1'),
+  );
+  const unique = [...new Map(places.map((p) => [p.placeId, p])).values()];
+  const exact = unique.filter(
+    (p) => normalizePlaceLabel(p.text) === normalizePlaceLabel(query),
+  );
+  const matches = exact.length
+    ? exact
+    : unique.filter((p) => {
+        const kind = isLocality(p) ? 'city' : 'region';
+        return (
+          normalizeAdministrativeRegionLabel(p.text, kind) ===
+          normalizeAdministrativeRegionLabel(query, kind)
+        );
+      });
+  const selected = unique.length === 1 ? unique : matches;
+  if (selected.length === 1) {
+    return { candidate: selected[0], candidateCount: unique.length };
+  }
+  const locality = selected.find(isLocality);
+  const region = selected.find((p) => !isLocality(p));
+  if (selected.length === 2 && locality && region) {
+    return {
+      candidate: locality,
+      enclosing: region,
+      candidateCount: unique.length,
+    };
+  }
+  reportTripPlanDiagnostic(onDiagnostic, {
+    stage: 'destination',
+    outcome: 'rejected',
+    reason: 'destination_candidates',
+    autocompleteCount: suggestions.length,
+    candidateCount: unique.length,
+    matchCount: selected.length,
+  });
+  throw destinationError();
+}
+
+async function getDestinationLanguages(
+  place: PlaceDetails,
+  language: VerifiedDestination['languageCode'],
+  signal?: AbortSignal,
+  onDiagnostic?: TripPlanDiagnosticSink,
+): Promise<PlaceDetails[]> {
+  const versions = await Promise.all(
+    (['en', 'ja'] as const).map((languageCode) =>
+      language === languageCode
+        ? place
+        : getPlace(place.id, { signal, languageCode }),
+    ),
+  );
+  const verified = versions.every(
+    (version) =>
+      version.id === place.id &&
+      version.countryCode === place.countryCode &&
+      version.location.lat === place.location.lat &&
+      version.location.lng === place.location.lng,
+  );
+  if (!verified) {
+    reportTripPlanDiagnostic(onDiagnostic, {
+      stage: 'destination',
+      outcome: 'rejected',
+      reason: 'destination_translations',
+    });
+    throw destinationError();
+  }
+  return [place, ...versions.filter((version) => version !== place)];
+}
+
+function regionNames(
+  place: PlaceDetails,
+  kind: 'city' | 'region' | 'country',
+): string[] {
+  return (
+    place.regions?.filter((r) => r.kind === kind).flatMap((r) => r.names) ?? []
+  );
+}
+
+function isLocality(place: { types: readonly string[] }): boolean {
+  return place.types.some(
+    (type) => type === 'locality' || type === 'postal_town',
+  );
+}
+
+function matchesQualifier(place: PlaceDetails, qualifier: string): boolean {
+  return (
+    place.regions?.some((region) =>
+      region.names.some((name) =>
+        region.kind === 'region'
+          ? normalizeAdministrativeRegionLabel(name, 'region') ===
+            normalizeAdministrativeRegionLabel(qualifier, 'region')
+          : region.kind === 'country' &&
+            normalizePlaceLabel(name) === normalizePlaceLabel(qualifier),
+      ),
+    ) ?? false
+  );
+}
+
+/** For a city and region with the same label, using the city fits both scopes. */
+function isInVerifiedRegion(
+  city: PlaceDetails,
+  region: PlaceDetails,
+  expectedId: string,
+): boolean {
+  const name = normalizeAdministrativeRegionLabel(region.name, 'region');
+  const hasRegion = (place: PlaceDetails) =>
+    place.regions?.some(
+      (entry) =>
+        entry.kind === 'region' &&
+        entry.names.some(
+          (label) =>
+            normalizeAdministrativeRegionLabel(label, 'region') === name,
+        ),
+    );
+  return (
+    region.id === expectedId &&
+    region.countryCode === city.countryCode &&
+    name.length > 0 &&
+    Boolean(hasRegion(region) && hasRegion(city))
+  );
 }
 
 /** Context stored by the UI, not a field returned by the model. */

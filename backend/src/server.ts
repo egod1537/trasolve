@@ -246,7 +246,7 @@ export function createBackendServer(
       }
 
       if (pathname.startsWith(`${API_ROUTES.trouteJobs}/`)) {
-        void api.TrouteJobHttp.handle(request, response, pathname);
+        void api.TrouteJobHttp.handle(request, response, pathname, currentUser);
         return;
       }
 

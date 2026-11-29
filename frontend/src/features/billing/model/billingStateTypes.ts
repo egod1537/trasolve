@@ -2,7 +2,13 @@ import type { BillingSummary, ConfirmPayment } from '@trasolve/shared';
 
 export type BillingResult =
   | { kind: 'success' | 'cancelled' | 'cancelScheduled' | 'free' }
-  | { kind: 'error'; message: string };
+  | {
+      kind: 'error';
+      message: string;
+      retry?: () => Promise<void>;
+      cancel?: () => Promise<void>;
+    };
+export type CheckoutDecision = 'success' | 'failure' | 'cancel';
 export type PaymentCelebration = {
   orderId: string;
   plan: BillingSummary['wallet']['plan'];

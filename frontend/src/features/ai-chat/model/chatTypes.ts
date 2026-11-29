@@ -31,6 +31,7 @@ export type UiChatMessage = ChatMessage & {
   id: string;
   createdAt: number;
   unread: boolean;
+  awaitingResponse?: true;
   requestContent?: string | null;
   /** Opaque context captured when the request for this answer was sent. */
   requestContext?: string;
@@ -61,8 +62,10 @@ export type ChatThread = {
   messages: UiChatMessage[];
   updatedAt: number;
   archived: boolean;
-  error: string | null;
+  error: ChatThreadError | null;
 };
+
+export type ChatThreadError = { message: string; code?: string };
 
 export type PersistedProductChat = {
   messages: UiChatMessage[];

@@ -4,6 +4,7 @@ import {
   type GoogleOAuthResult,
 } from '@trasolve/shared';
 import { notifyExternalApiDisabled } from '@/shared/api/externalApiDisabled';
+import { notifyAuthSessionChanged } from '@/shared/api/authEvents';
 
 let resultRequest: Promise<GoogleOAuthResult> | undefined;
 
@@ -32,6 +33,8 @@ async function requestGoogleOAuthResult(): Promise<GoogleOAuthResult> {
   const result = googleOAuthResultSchema.parse(await response.json());
   if (result.status === 'disabled') {
     notifyExternalApiDisabled('google-oauth');
+  } else if (result.status === 'success') {
+    notifyAuthSessionChanged();
   }
   return result;
 }

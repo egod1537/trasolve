@@ -1,5 +1,15 @@
-import type { Trip, TripCommandPlan } from '@trasolve/shared';
+import {
+  TRIP_COMMAND_PLAN_MAX_OPERATIONS,
+  TRIP_MAX_DAYS,
+  type Trip,
+  type TripCommandPlan,
+} from '@trasolve/shared';
 import { L } from '@/shared/i18n';
+import { readDayAdditions } from './TripCommandPlanDayAddition';
+import {
+  isValidItineraryDuration,
+  readLocalizedItineraryRequest,
+} from './TripCommandPlanItineraryRequest';
 import { TripCommandPlanError } from './TripCommandPlanError';
 import {
   reportTripPlanDiagnostic,
@@ -19,57 +29,57 @@ type DayIntent =
 
 /** Classify the original request only. Plan operations never establish intent. */
 export function classifyTripDayIntent(request: string | undefined): DayIntent {
-  const text = request?.trim() ?? '';
-  const additions = [
-    ...text.matchAll(
-      /(?:하루|(\d+)\s*일(?!차)|(\d+)\s*일차|Day\s*(\d+)|(?:새(?:로운)?|빈)\s*(?:일차|날|레이어)(?:\s*(?:하나|한\s*개|1\s*개))?|일차\s*(?:하나|한\s*개|1\s*개))\s*(?:을|를)?\s*(?:(?:더|새로)\s*)?(?:추가|늘려|만들)/giu,
-    ),
-  ];
+  const text = request?.normalize('NFKC').trim() ?? '';
+  const additions = readDayAdditions(text);
   const add = additions[0];
   // Remove the increment phrase before reading a descriptive total duration.
   // "2일 더 추가" is +2, never a claim that the current Trip has two Days.
   const context = add
-    ? text.slice(0, add.index) + text.slice(add.index + add[0].length)
+    ? `${text.slice(0, add.offset)} ${text.slice(add.offset + add.phrase.length)}`
     : text;
   const duration =
     /(?:(\d+)\s*박\s*)?(\d+)\s*일(?!차)(?:\s|여행|일정|계획|$)/u.exec(context);
-  const total = duration ? Number(duration[2]) : undefined;
+  const localized = readLocalizedItineraryRequest(text);
+  const total = localized?.days ?? (duration ? Number(duration[2]) : undefined);
+  const nights =
+    localized?.nights ?? (duration?.[1] ? Number(duration[1]) : undefined);
   const validDuration =
-    total !== undefined &&
-    Number.isSafeInteger(total) &&
-    total > 0 &&
-    total <= 20 &&
-    (!duration?.[1] || Number(duration[1]) + 1 === total);
+    total !== undefined && isValidItineraryDuration(total, nights);
   const generation =
+    !!localized ||
     /계획해\s*(?:줘|주세요)/u.test(text) ||
     /(?:계획|일정|여행|코스)\s*(?:을|를)?\s*(?:만들|짜|세워|작성|생성|추천|계획)/u.test(
-      text,
-    ) ||
-    /(?:\d+\s*일\s*(?:여행)?|(?:여행\s*)?(?:계획|일정))\s*[.!?]?\s*$/u.test(
       text,
     );
   if (
     additions.length > 1 ||
-    (duration && !validDuration) ||
+    (total !== undefined && !validDuration) ||
     (generation && add)
   ) {
     return { kind: 'AMBIGUOUS' };
   }
   if (add) {
     // An ordinal Day label denotes the next Day, not that many extra Days.
-    const ordinal = add[2] ?? add[3];
-    const added = Number(add[1] ?? 1);
-    if (!Number.isSafeInteger(added) || added < 1 || added > 20) {
+    const { added, ordinal } = add;
+    if (
+      !Number.isSafeInteger(added) ||
+      added < 1 ||
+      added > TRIP_COMMAND_PLAN_MAX_OPERATIONS
+    ) {
       return { kind: 'AMBIGUOUS' };
     }
     return {
       kind: 'INCREMENTAL_ADD',
       added,
       describedTotal: total,
-      ordinal: ordinal ? Number(ordinal) : undefined,
+      ordinal,
     };
   }
-  if (generation && validDuration) {
+  const itineraryFragment =
+    /(?:\d+\s*일\s*(?:여행)?|(?:여행\s*)?(?:계획|일정))\s*[.!?]?\s*$/u.test(
+      text,
+    );
+  if (validDuration && (generation || itineraryFragment)) {
     return { kind: 'TOTAL_PLAN', total };
   }
   return { kind: 'DAY_CONTENT_EDIT' };
@@ -92,14 +102,15 @@ export function validateRequestedTripDayTotal(
         ? existing + intent.added
         : existing;
   const valid =
-    intent.kind === 'TOTAL_PLAN'
+    proposed <= TRIP_MAX_DAYS &&
+    (intent.kind === 'TOTAL_PLAN'
       ? proposed === expected
       : intent.kind === 'INCREMENTAL_ADD'
         ? additions === intent.added &&
           (intent.ordinal === undefined || intent.ordinal === existing + 1) &&
           (intent.describedTotal === undefined ||
             intent.describedTotal === existing)
-        : intent.kind === 'DAY_CONTENT_EDIT' && additions === 0;
+        : intent.kind === 'DAY_CONTENT_EDIT' && additions === 0);
   if (valid) {
     return;
   }
