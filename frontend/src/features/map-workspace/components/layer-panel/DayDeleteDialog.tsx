@@ -50,7 +50,9 @@ export function DayDeleteDialog({ day, onRemove, onClose, onRemoved }: Props) {
           { placeName: day.title },
         )}
       </p>
-      {deletion.status !== 'idle' && !deletion.busy && <p role="alert">{error}</p>}
+      {deletion.status !== 'idle' && !deletion.busy && (
+        <p role="alert">{error}</p>
+      )}
       <div className="trip-day-delete-actions">
         <Button ref={cancelRef} disabled={deletion.busy} onClick={close}>
           {L('common:action.cancel')}

@@ -70,7 +70,10 @@ export function useBillingCheckout(
         account.publish(resolution.value);
         report(resolution.result);
         if (resolution.celebrate) {
-          onPaid({ orderId: order.orderId, plan: resolution.value.wallet.plan });
+          onPaid({
+            orderId: order.orderId,
+            plan: resolution.value.wallet.plan,
+          });
         }
       } else {
         report({ kind: 'error', message: formatFailure(cause) });

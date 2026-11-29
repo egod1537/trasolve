@@ -13,17 +13,14 @@ export async function persistTripDeletion(
   }
 
   let recovered: CanonicalBatchOutcome | undefined;
-  const outcome = await controller.executePersistedBatchDetailed(
-    [command],
-    {
-      onRecovered: (status) => {
-        recovered = status;
-        if (status === 'committed') {
-          onCommitted?.();
-        }
-      },
+  const outcome = await controller.executePersistedBatchDetailed([command], {
+    onRecovered: (status) => {
+      recovered = status;
+      if (status === 'committed') {
+        onCommitted?.();
+      }
     },
-  );
+  });
   if (outcome === 'unknown_commit') {
     const unresolved: DeletionOutcome = {
       status: outcome,

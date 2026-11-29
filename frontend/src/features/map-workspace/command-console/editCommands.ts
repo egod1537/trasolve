@@ -38,10 +38,12 @@ export function createEditCommands(ctx: EditCommandContext): CommandHandlers {
     resolveDay(trip, value, ui.selectedDayId);
   const place = (value?: string | number) =>
     resolvePlace(trip, value, ui.selectedPlaceId);
-  const edit = (
-    prepare: (args: WorkspaceCommandRequest['args']) => TripCommand,
-  ): CommandHandler => (args, signal, execution) =>
-    applyWorkspaceEdit(controller, trip, prepare(args), signal, execution);
+  const edit =
+    (
+      prepare: (args: WorkspaceCommandRequest['args']) => TripCommand,
+    ): CommandHandler =>
+    (args, signal, execution) =>
+      applyWorkspaceEdit(controller, trip, prepare(args), signal, execution);
   const history = async (operation: Promise<boolean>, confirmEdit = false) => {
     if (!(await operation)) {
       throw new Error('CHANGE_REJECTED');

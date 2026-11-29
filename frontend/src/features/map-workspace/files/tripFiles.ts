@@ -13,10 +13,7 @@ import { orderTripFilePlaces } from './tripFileRouteOrder';
 type Point = TripPlace['location'];
 export type ParsedTripFile = { places: TripPlace[]; routes: TripPolyline[] };
 export type TripFileErrorCode =
-  | 'invalidFile'
-  | 'tooLarge'
-  | 'noPlaces'
-  | 'unsupportedRoutes';
+  'invalidFile' | 'tooLarge' | 'noPlaces' | 'unsupportedRoutes';
 export class TripFileError extends Error {
   public constructor(public readonly code: TripFileErrorCode) {
     super(code);

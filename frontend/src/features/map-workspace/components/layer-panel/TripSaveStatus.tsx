@@ -81,9 +81,7 @@ export function TripSaveStatus() {
   const copyError =
     copyStatus === 'error' ? L('trip:publicSharePage.error.copyFailed') : null;
   const canRetry =
-    saveStatus === 'error' &&
-    controller.hasUnconfirmedChanges &&
-    !unconfirmed;
+    saveStatus === 'error' && controller.hasUnconfirmedChanges && !unconfirmed;
   const verify = async () => {
     setVerifying(true);
     try {

@@ -356,8 +356,7 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
       replaceMapWorkspaceTripId(null);
     }
     this.setState((state) => ({
-      selectedTrip:
-        state.selectedTrip?.id === id ? null : state.selectedTrip,
+      selectedTrip: state.selectedTrip?.id === id ? null : state.selectedTrip,
       trips: state.trips.filter((trip) => trip.id !== id),
       pickerOpen: true,
       lastAction: openingError ? 'opening' : state.lastAction,

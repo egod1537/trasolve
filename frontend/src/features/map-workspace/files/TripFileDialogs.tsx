@@ -237,7 +237,9 @@ export function ImportDialog({
           loading={saving}
           onClick={() => void apply()}
         >
-          {verify ? L('common:action.refresh') : L('map:tripFiles.importSubmit')}
+          {verify
+            ? L('common:action.refresh')
+            : L('map:tripFiles.importSubmit')}
         </Button>
       </footer>
     </Dialog>
