@@ -5,17 +5,10 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { isDebugMode } from '@/shared/config/debugMode';
-import { useL } from '@/shared/i18n';
+import { NL, useL } from '@/shared/i18n';
 import { Button } from '@/shared/ui/Button';
-import type { TripPlanDiagnostic } from '../ai-command/TripCommandPlanDiagnostics';
-import { readRequestUserText } from '../ai-command/TripCommandPlanDestination';
 import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
-import {
-  prepareTripCommandPlan,
-  executePreparedTripCommandPlan,
-  type PreparedTripCommandPlan,
-} from '../ai-command/TripCommandPlanExecutor';
+import { executePreparedTripCommandPlan } from '../ai-command/TripCommandPlanExecutor';
 import { parseTripCommandPlanText } from '../ai-command/TripCommandPlanParser';
 import {
   createTripPlanRecoveryReceipt,
@@ -23,16 +16,19 @@ import {
 } from '../ai-command/tripPlanRecoveryReceipt';
 import { useTripState, useTripEditController } from '../hooks/useTrip';
 import { TripPlanChanges } from './TripPlanChanges';
+import { useTripPlanPreparation } from './useTripPlanPreparation';
 
 export function TripPlanAction({
   content,
   requestContext,
   recordRecoveryReceipt,
+  placeRequestIsCurrent,
   onApplied,
   onCancel,
 }: {
   content: string;
   requestContext: string | undefined;
+  placeRequestIsCurrent: (requestId: string) => boolean;
   recordRecoveryReceipt: (receipt: TripPlanRecoveryReceipt | null) => void;
   onApplied: () => void;
   onCancel: () => void;
@@ -40,34 +36,8 @@ export function TripPlanAction({
   const L = useL();
   const { trip, status, error: saveError } = useTripState();
   const controller = useTripEditController();
-  const parsed = useMemo(() => {
-    const result = parseTripCommandPlanText(content);
-    if (!result.success) {
-      // Ordinary conversational answers do not create an actionable plan.
-      if (result.error.kind === 'json_parse') {
-        return null;
-      }
-      return {
-        error: L(
-          'map:tripCommandPlanExecutor.prepareTripCommandPlan.message.travelCommandPlanFormatIncorrect',
-        ),
-      };
-    }
-    return { plan: result.plan };
-  }, [L, content]);
-  const [preparation, setPreparation] = useState<{
-    parsed: typeof parsed;
-    trip: typeof trip;
-    prepared?: PreparedTripCommandPlan;
-    error?: string;
-    retryable?: boolean;
-  } | null>(null);
+  const parsed = useMemo(() => parseTripCommandPlanText(content), [content]);
   const [preparationAttempt, setPreparationAttempt] = useState(0);
-  const selectedPlaceIds = useMemo(
-    () => readSelectionContext(requestContext),
-    [requestContext],
-  );
-  const userRequest = readRequestUserText(requestContext);
   const [busy, setBusy] = useState(false);
   const [awaitingRecovery, setAwaitingRecovery] = useState(false);
   const applyingRef = useRef(false);
@@ -88,76 +58,31 @@ export function TripPlanAction({
     }
     wasUnconfirmedRef.current = unconfirmed;
   }, [unconfirmed]);
-  const currentPreparation =
-    preparation?.parsed === parsed && preparation.trip === trip
-      ? preparation
-      : null;
-  const prepared = unconfirmed ? null : currentPreparation?.prepared;
-  const error = executionError ?? parsed?.error ?? currentPreparation?.error;
-  useEffect(() => {
-    // Re-run when busy flips back: a failed Apply replaces the Trip while it
-    // is still busy, and its Preview must then be regenerated.
-    if (busy || applyingRef.current || !parsed?.plan) {
-      return;
-    }
-    const abort = new AbortController();
-    const debugDiagnostics =
-      import.meta.env.DEV && isDebugMode(window.location.search);
-    const attemptId = debugDiagnostics ? crypto.randomUUID() : undefined;
-    let diagnosticCount = 0;
-    const onDiagnostic = debugDiagnostics
-      ? (event: TripPlanDiagnostic) => {
-          if (!abort.signal.aborted && diagnosticCount++ < 64) {
-            console.debug('trip_plan_prepare', { attemptId, ...event });
-          }
-        }
-      : undefined;
-    void prepareTripCommandPlan(parsed.plan, trip, {
-      signal: abort.signal,
-      selectedPlaceIds,
-      userRequest,
-      onDiagnostic,
-    })
-      .then((result) => {
-        if (abort.signal.aborted) {
-          return;
-        }
-        setPreparation({
-          parsed,
-          trip,
-          ...(result.success
-            ? { prepared: result.prepared }
-            : {
-                error: result.error.message,
-                retryable: result.error.code === 'lookup_unavailable',
-              }),
-        });
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) {
-          setPreparation({
-            parsed,
-            trip,
-            error: L(
-              'map:tripCommandPlanExecutor.prepareTripCommandPlan.message.travelCommandPlanFormatIncorrect',
-            ),
-          });
-        }
-      });
-    return () => abort.abort();
-  }, [
-    L,
-    busy,
-    parsed,
-    preparationAttempt,
-    selectedPlaceIds,
+  const preparation = useTripPlanPreparation(
+    parsed.success ? parsed.plan : undefined,
     trip,
-    userRequest,
-  ]);
+    requestContext,
+    placeRequestIsCurrent,
+    preparationAttempt,
+  );
+  const choice = preparation?.choice;
+  const prepared = unconfirmed ? null : preparation?.prepared;
+  const parseError = !parsed.success
+    ? L(
+        'map:tripCommandPlanExecutor.prepareTripCommandPlan.message.travelCommandPlanFormatIncorrect',
+      )
+    : undefined;
+  const error = executionError ?? parseError ?? preparation?.error?.message;
   const stale =
     prepared && serializeTripCommandPlanState(trip) !== prepared.baseState;
   const apply = async () => {
-    if (applyingRef.current || !prepared || status !== 'ready' || stale) {
+    if (
+      applyingRef.current ||
+      !prepared ||
+      !preparation?.isCurrent?.() ||
+      status !== 'ready' ||
+      stale
+    ) {
       return;
     }
     applyingRef.current = true;
@@ -211,9 +136,41 @@ export function TripPlanAction({
     }
   };
   return (
-    <div className="trip-ai-plan" aria-busy={busy || (!prepared && !error)}>
-      {!prepared && !error && !busy && (
+    <div
+      className="trip-ai-plan"
+      aria-busy={busy || (!prepared && !error && !choice)}
+    >
+      {!prepared && !error && !busy && !choice && (
         <p role="status">{L('common:routes.loadingLabel.pageLoading')}</p>
+      )}
+      {choice && (
+        <fieldset className="trip-ai-place-choices">
+          <legend>
+            {L(
+              'map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult',
+            )}
+          </legend>
+          <p>{choice.name}</p>
+          <ul>
+            {choice.candidates.map((candidate) => (
+              <li key={candidate.id}>
+                <button
+                  type="button"
+                  onClick={() => choice.select(candidate.id)}
+                >
+                  {candidate.name}
+                  {candidate.address && <small>{candidate.address}</small>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      )}
+      {preparation?.error?.code === 'place_lookup_limit' && (
+        <code>{NL('PLACE_LOOKUP_LIMIT')}</code>
+      )}
+      {preparation?.error?.code === 'stale_plan' && (
+        <code>{NL('STALE_PLAN')}</code>
       )}
       {prepared && <TripPlanChanges preview={prepared.preview} />}
       {busy && (
@@ -223,11 +180,10 @@ export function TripPlanAction({
         <p role="alert">{saveError ?? error}</p>
       )}
       <div className="trip-plan-actions">
-        {!unconfirmed && currentPreparation?.retryable && (
+        {!unconfirmed && preparation?.error?.code === 'lookup_unavailable' && (
           <Button
             disabled={busy || status !== 'ready'}
             onClick={() => {
-              setPreparation(null);
               setPreparationAttempt((current) => current + 1);
             }}
           >
@@ -247,34 +203,4 @@ export function TripPlanAction({
       </div>
     </div>
   );
-}
-
-const SELECTION_CONTEXT_VERSION = 1;
-
-/**
- * Selection ordinals in a Plan refer to the selection sent with its own
- * request. A missing or malformed context (for example a chat stored before the
- * context was recorded) yields an empty selection, so selection references are
- * rejected instead of being resolved against whatever is selected now.
- */
-function readSelectionContext(context: string | undefined): readonly string[] {
-  if (context === undefined) {
-    return [];
-  }
-  try {
-    const value: unknown = JSON.parse(context);
-    if (
-      value !== null &&
-      typeof value === 'object' &&
-      (value as { version?: unknown }).version === SELECTION_CONTEXT_VERSION
-    ) {
-      const ids = (value as { selectedPlaceIds?: unknown }).selectedPlaceIds;
-      if (Array.isArray(ids) && ids.every((id) => typeof id === 'string')) {
-        return ids as string[];
-      }
-    }
-  } catch {
-    // Fall through: unverifiable context is treated as no selection.
-  }
-  return [];
 }

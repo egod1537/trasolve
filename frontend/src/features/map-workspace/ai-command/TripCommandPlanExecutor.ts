@@ -2,6 +2,11 @@ import {
   reportTripPlanDiagnostic,
   type TripPlanDiagnosticSink,
 } from './TripCommandPlanDiagnostics';
+import {
+  createTripPlanPlaceRequests,
+  type TripPlanPlaceRequests,
+} from './TripCommandPlanPlaceRequests';
+import type { TripPlanPlaceResolution } from './TripCommandPlanPlaceLookup';
 import { resolvePlanDestination } from './TripCommandPlanDestination';
 import { validateRequestedTripDayTotal } from './TripCommandPlanDayCount';
 import {
@@ -87,6 +92,8 @@ export type PrepareTripCommandPlanOptions = {
   selectedPlaceIds?: readonly string[];
   signal?: AbortSignal;
   onDiagnostic?: TripPlanDiagnosticSink;
+  choosePlace?: TripPlanPlaceResolution['choosePlace'];
+  placeRequests?: TripPlanPlaceRequests;
 };
 
 export async function prepareTripCommandPlan(
@@ -136,10 +143,12 @@ export async function prepareTripCommandPlan(
       options.userRequest,
       options.onDiagnostic,
     );
+    const placeRequests =
+      options.placeRequests ?? createTripPlanPlaceRequests(options.signal);
     const destination = await resolvePlanDestination(
       plan,
+      placeRequests,
       options.userRequest,
-      options.signal,
       options.onDiagnostic,
     );
     const stepIndexes = createStepIndexes(plan);
@@ -171,17 +180,17 @@ export async function prepareTripCommandPlan(
         stepIndex,
         stepId: operation.stepId,
       };
-      const adapted = await adaptTripCommandPlanOperation(
-        operation,
-        context,
-        options.signal,
+      const adapted = await adaptTripCommandPlanOperation(operation, context, {
+        requests: placeRequests,
+        signal: options.signal,
         destination,
-        (event) =>
+        choosePlace: options.choosePlace,
+        onDiagnostic: (event) =>
           reportTripPlanDiagnostic(options.onDiagnostic, {
             ...event,
             operationOrdinal: stepIndex + 1,
           }),
-      );
+      });
       options.signal?.throwIfAborted();
       for (const command of adapted.commands) {
         workingTrip = applyCommandForPreflight(workingTrip, command);

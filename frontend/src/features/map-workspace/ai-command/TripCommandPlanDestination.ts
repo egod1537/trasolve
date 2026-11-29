@@ -7,7 +7,7 @@ import type {
   PlaceDetails,
   TripCommandPlan,
 } from '@trasolve/shared';
-import { getPlace, searchPlaces } from '@/shared/api/places';
+import type { TripPlanPlaceRequests } from './TripCommandPlanPlaceRequests';
 import { L } from '@/shared/i18n';
 import {
   TripCommandPlanError,
@@ -63,8 +63,8 @@ export function destinationError(): TripCommandPlanError {
 }
 export async function resolvePlanDestination(
   plan: TripCommandPlan,
+  requests: TripPlanPlaceRequests,
   userRequest?: string,
-  signal?: AbortSignal,
   onDiagnostic?: TripPlanDiagnosticSink,
 ): Promise<VerifiedDestination | undefined> {
   if (!plan.operations.some((op) => op.op === 'add_place')) {
@@ -87,7 +87,7 @@ export async function resolvePlanDestination(
   // before any lookup. This resolver checks destination identity only.
   let destination: VerifiedDestination;
   try {
-    destination = await lookupDestination(explicit, signal, onDiagnostic);
+    destination = await lookupDestination(explicit, requests, onDiagnostic);
   } catch (cause) {
     if (!(cause instanceof TripCommandPlanError)) {
       reportTripPlanDiagnostic(onDiagnostic, {
@@ -120,11 +120,11 @@ export async function resolvePlanDestination(
 }
 async function lookupDestination(
   { destination: query, qualifier }: RequestedDestination,
-  signal?: AbortSignal,
+  requests: TripPlanPlaceRequests,
   onDiagnostic?: TripPlanDiagnosticSink,
 ): Promise<VerifiedDestination> {
   const search = qualifier ? `${query}, ${qualifier}` : query;
-  const response = await searchPlaces(search, { signal });
+  const response = await requests.search(search);
   const { candidate, enclosing, candidateCount } = selectDestinationCandidate(
     response.suggestions,
     query,
@@ -136,8 +136,8 @@ async function lookupDestination(
       ? 'ja'
       : 'en';
   const [city, enclosingRegion] = await Promise.all([
-    getPlace(candidate.placeId, { signal, languageCode }),
-    enclosing && getPlace(enclosing.placeId, { signal, languageCode }),
+    requests.details(candidate.placeId, languageCode),
+    enclosing && requests.details(enclosing.placeId, languageCode),
   ]);
   const kind = isLocality(candidate) ? 'city' : 'region';
   // The frozen request text is the authority. Neither a search label nor an ID
@@ -175,7 +175,7 @@ async function lookupDestination(
   const versions = await getDestinationLanguages(
     city,
     languageCode,
-    signal,
+    requests,
     onDiagnostic,
   );
   const verifiedNames = [
@@ -265,14 +265,14 @@ function selectDestinationCandidate(
 async function getDestinationLanguages(
   place: PlaceDetails,
   language: VerifiedDestination['languageCode'],
-  signal?: AbortSignal,
+  requests: TripPlanPlaceRequests,
   onDiagnostic?: TripPlanDiagnosticSink,
 ): Promise<PlaceDetails[]> {
   const versions = await Promise.all(
     (['en', 'ja'] as const).map((languageCode) =>
       language === languageCode
         ? place
-        : getPlace(place.id, { signal, languageCode }),
+        : requests.details(place.id, languageCode),
     ),
   );
   const verified = versions.every(
@@ -344,21 +344,4 @@ function isInVerifiedRegion(
     name.length > 0 &&
     Boolean(hasRegion(region) && hasRegion(city))
   );
-}
-
-/** Context stored by the UI, not a field returned by the model. */
-export function readRequestUserText(
-  context: string | undefined,
-): string | undefined {
-  try {
-    const value: unknown = JSON.parse(context ?? 'null');
-    return value &&
-      typeof value === 'object' &&
-      'userRequest' in value &&
-      typeof value.userRequest === 'string'
-      ? value.userRequest
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }
