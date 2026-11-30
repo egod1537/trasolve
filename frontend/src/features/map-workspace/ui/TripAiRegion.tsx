@@ -15,6 +15,7 @@ import {
   useTripState,
   useTripEditController,
   useTripMode,
+  useTripSnapshotReader,
 } from '../hooks/useTrip';
 import { useL } from '@/shared/i18n';
 import { createTripCommandPlanContext } from '../ai-command/TripCommandPlanContext';
@@ -42,6 +43,7 @@ export function TripAiRegion(props: Props) {
 
 function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
   const trip = useTripData();
+  const readTrip = useTripSnapshotReader();
   const runtime = useCommandRuntime();
   const L = useL();
   const currentRequest = useRef<string>(undefined);
@@ -61,7 +63,8 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
     currentRequest.current = id;
     setRequestId(id);
     const selection = [...selectedPlaceIds];
-    const planContext = await createTripCommandPlanContext(trip, selection);
+    const snapshot = readTrip();
+    const planContext = await createTripCommandPlanContext(snapshot, selection);
     const contents = createTripCommandPlanSystemMessages(planContext);
     contents?.push(...commandAiInstructions(runtime.available));
     const messages = (contents ?? []).map((content) =>
@@ -88,7 +91,7 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
         ),
         version: 1,
         selectedPlaceIds: selection,
-        commandTrip: commandFingerprint(trip),
+        commandTrip: commandFingerprint(snapshot),
       }),
       tools: ['propose_trip_command_plan'],
     };
