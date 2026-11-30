@@ -252,6 +252,7 @@ async function verifyDestinationCandidates(
       matchesQualifier(details, qualifier) ||
       isCountryLabel(confirmedCountry, qualifier);
     let names = namesFrom(place);
+    let administrativeRegions = regionNames(place, 'region');
     if (!matchesLabel(names) || !matchesScope(place)) {
       const alternate = await requests.details(
         place.id,
@@ -271,6 +272,12 @@ async function verifyDestinationCandidates(
         continue;
       }
       names = [...new Set([...names, ...namesFrom(alternate)])];
+      administrativeRegions = [
+        ...new Set([
+          ...administrativeRegions,
+          ...regionNames(alternate, 'region'),
+        ]),
+      ];
       if (
         !matchesLabel(names) ||
         (!matchesScope(place) && !matchesScope(alternate))
@@ -284,6 +291,7 @@ async function verifyDestinationCandidates(
       countryCode: place.countryCode,
       kind,
       names: Object.freeze(names),
+      regionNames: Object.freeze(administrativeRegions),
     });
     matches.push({ place, destination });
   }

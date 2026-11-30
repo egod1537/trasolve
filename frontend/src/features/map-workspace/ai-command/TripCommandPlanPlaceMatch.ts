@@ -40,22 +40,59 @@ export type VerifiedDestination = {
   readonly countryCode: string;
   readonly kind: 'city' | 'region';
   readonly names: readonly string[];
+  readonly regionNames: readonly string[];
 };
 
-/** A structured region match is positive evidence. Formatted addresses need not repeat it. */
-export function matchesDestination(
+type DestinationFit = 'confirmed' | 'review' | 'outside';
+
+const regionScripts = [
+  /\p{Script=Hangul}/u,
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u,
+  /\p{Script=Latin}/u,
+  /\p{Script=Cyrillic}/u,
+];
+
+export function destinationFit(
   place: PlaceDetails,
   destination: VerifiedDestination,
-): boolean {
-  return (
-    place.countryCode === destination.countryCode &&
-    (place.regions?.some(
-      ({ kind, names }) =>
-        kind === destination.kind &&
-        names.some((name) => matchesRegionLabel(name, destination)),
-    ) ??
-      false)
+): DestinationFit {
+  if (place.countryCode && place.countryCode !== destination.countryCode) {
+    return 'outside';
+  }
+
+  // A district's locality can differ from the city. Compare the provider's
+  // upper-level regions for conflicts and leave uncertain labels to the user.
+  const expectedRegion = destination.regionNames
+    .map((name) => normalizeAdministrativeRegionLabel(name, 'region'))
+    .filter(Boolean);
+  const actualRegion = (place.regions ?? [])
+    .filter(({ kind }) => kind === 'region')
+    .flatMap(({ names }) => names)
+    .map((name) => normalizeAdministrativeRegionLabel(name, 'region'))
+    .filter(Boolean);
+  const sameRegion = expectedRegion.some((name) => actualRegion.includes(name));
+  if (
+    expectedRegion.length &&
+    actualRegion.length &&
+    !sameRegion &&
+    regionScripts.some(
+      (script) =>
+        expectedRegion.some((name) => script.test(name)) &&
+        actualRegion.every((name) => script.test(name)),
+    )
+  ) {
+    return 'outside';
+  }
+  const sameScope = place.regions?.some(
+    ({ kind, names }) =>
+      kind === destination.kind &&
+      names.some((name) => matchesRegionLabel(name, destination)),
   );
+  return place.countryCode &&
+    sameScope &&
+    (!expectedRegion.length || !actualRegion.length || sameRegion)
+    ? 'confirmed'
+    : 'review';
 }
 
 function matchesRegionLabel(

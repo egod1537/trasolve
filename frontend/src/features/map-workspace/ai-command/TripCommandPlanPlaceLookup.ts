@@ -20,7 +20,7 @@ import {
   referredUserRequest,
 } from './TripCommandPlanIntentEvidence';
 import {
-  matchesDestination,
+  destinationFit,
   matchesPlaceLocality,
   matchesPlaceName,
   requestedAddressWords,
@@ -32,7 +32,11 @@ import type { TripPlanPlaceRequests } from './TripCommandPlanPlaceRequests';
 type PlaceSearch = Extract<TripCommandPlanAddPlaceSource, { kind: 'search' }>;
 type Report = (event: TripPlanDiagnostic) => void;
 type SearchAttempt = 1 | 2 | 3;
-type Candidate = { place: PlaceDetails; nameMatches: boolean };
+type Candidate = {
+  place: PlaceDetails;
+  nameMatches: boolean;
+  needsConfirmation: boolean;
+};
 
 export type TripPlanPlaceChoice = Readonly<
   {
@@ -81,11 +85,20 @@ export async function lookupTripCommandPlanPlace(
     if (place.id !== source.placeId || !hasPlaceLabel(place)) {
       throw invalidPlaceIdentity(report);
     }
-    if (destination && !matchesDestination(place, destination)) {
+    const fit = destination ? destinationFit(place, destination) : 'confirmed';
+    if (fit === 'outside') {
       report({ stage: 'place', outcome: 'rejected', reason: 'place_region' });
       throw missingPlace(stepId);
     }
-    return place;
+    return fit === 'review'
+      ? await chooseVerifiedPlace(
+          [place],
+          place.name,
+          stepId,
+          resolution,
+          report,
+        )
+      : place;
   } catch (cause) {
     resolution.signal?.throwIfAborted();
     if (cause instanceof TripCommandPlanError) {
@@ -174,7 +187,11 @@ async function resolvePlaceSearch(
       matches = await find(query.data, 3);
     }
   }
-  const automatic = !refined && matches.length === 1 && matches[0].nameMatches;
+  const automatic =
+    !refined &&
+    matches.length === 1 &&
+    matches[0].nameMatches &&
+    !matches[0].needsConfirmation;
   report({
     stage: 'place',
     outcome: automatic ? 'resolved' : matches.length ? 'pending' : 'rejected',
@@ -187,17 +204,29 @@ async function resolvePlaceSearch(
   if (automatic) {
     return matches[0].place;
   }
+  return chooseVerifiedPlace(
+    matches.map(({ place }) => place),
+    source.name,
+    stepId,
+    resolution,
+    report,
+  );
+}
+
+async function chooseVerifiedPlace(
+  places: readonly PlaceDetails[],
+  name: string,
+  stepId: TripCommandPlanStepId,
+  { choosePlace, signal }: TripPlanPlaceResolution,
+  report: Report,
+): Promise<PlaceDetails> {
   const id = await choosePlace?.({
     stepId,
-    name: source.name,
-    candidates: matches.map(({ place: { id, name, address } }) => ({
-      id,
-      name,
-      address,
-    })),
+    name,
+    candidates: places.map(({ id, name, address }) => ({ id, name, address })),
   });
   signal?.throwIfAborted();
-  const selected = matches.find(({ place }) => place.id === id);
+  const selected = places.find((place) => place.id === id);
   if (!selected) {
     throw new TripCommandPlanError(
       'ambiguous_target',
@@ -211,7 +240,7 @@ async function resolvePlaceSearch(
     reason: 'place_matches',
     matchCount: 1,
   });
-  return selected.place;
+  return selected;
 }
 
 function queryKey(value: string): string {
@@ -256,10 +285,12 @@ async function inspectPlaceSearch(
     if (place.id !== candidate.placeId || !hasPlaceLabel(place)) {
       throw invalidPlaceIdentity(report);
     }
+    const fit = destination ? destinationFit(place, destination) : 'confirmed';
     if (
-      (source.countryCode && source.countryCode !== place.countryCode) ||
-      (destination && !matchesDestination(place, destination)) ||
-      (locality && !matchesPlaceLocality(place, locality, destination))
+      (source.countryCode &&
+        place.countryCode &&
+        source.countryCode !== place.countryCode) ||
+      fit === 'outside'
     ) {
       continue;
     }
@@ -268,6 +299,10 @@ async function inspectPlaceSearch(
       matches.push({
         place,
         nameMatches: matchesPlaceName(place.name, source.name),
+        needsConfirmation:
+          fit === 'review' ||
+          (!!source.countryCode && !place.countryCode) ||
+          (!!locality && !matchesPlaceLocality(place, locality, destination)),
       });
     }
   }
