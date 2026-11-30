@@ -42,9 +42,6 @@ function PlaceLoadingSkeleton() {
           <span className="google-place-skeleton is-medium" />
           <span className="google-place-skeleton is-medium" />
         </div>
-        <div className="google-place-card-skeleton-footer">
-          <span className="google-place-skeleton is-button" />
-        </div>
       </div>
     </div>
   );
@@ -288,52 +285,58 @@ export function GooglePlaceCard({
                 )}
               </div>
             </div>
-
-            <footer className="place-info-card-footer">
-              <span
-                className="place-info-add-control"
-                data-tooltip={
-                  activeDayId
-                    ? undefined
-                    : L('place:googlePlaceCard.text.addAnotherLayer')
-                }
-                tabIndex={activeDayId ? undefined : 0}
-                aria-label={
-                  activeDayId
-                    ? undefined
-                    : L('place:googlePlaceCard.text.addAnotherLayer')
-                }
-              >
-                <button
-                  type="button"
-                  className="place-info-add-button"
-                  data-tutorial="add-place"
-                  data-analytics-id={ANALYTICS_TARGETS.addPlace}
-                  data-analytics-screen={ANALYTICS_SCREENS.placeDetail}
-                  aria-busy={submitting}
-                  disabled={disabled || !activeDayId}
-                  onClick={() => {
-                    if (activeDayId) {
-                      void addToDay(activeDayId);
-                    }
-                  }}
-                >
-                  <span aria-hidden="true">＋</span>
-                  {submitting
-                    ? L('place:googlePlaceCard.action.adding')
-                    : L('place:googlePlaceCard.action.addSchedule')}
-                </button>
-              </span>
-              {addFailed && (
-                <p className="place-info-action-error" role="alert">
-                  {mutationError ??
-                    L('place:googlePlaceCard.description.failedAddLocation')}
-                </p>
-              )}
-            </footer>
           </>
         )}
       </ScrollArea>
+      {loading && (
+        <div className="place-info-card-footer" aria-hidden="true">
+          <span className="google-place-skeleton is-button" />
+        </div>
+      )}
+      {place && (
+        <footer className="place-info-card-footer">
+          <span
+            className="place-info-add-control"
+            data-tooltip={
+              activeDayId
+                ? undefined
+                : L('place:googlePlaceCard.text.addAnotherLayer')
+            }
+            tabIndex={activeDayId ? undefined : 0}
+            aria-label={
+              activeDayId
+                ? undefined
+                : L('place:googlePlaceCard.text.addAnotherLayer')
+            }
+          >
+            <button
+              type="button"
+              className="place-info-add-button"
+              data-tutorial="add-place"
+              data-analytics-id={ANALYTICS_TARGETS.addPlace}
+              data-analytics-screen={ANALYTICS_SCREENS.placeDetail}
+              aria-busy={submitting}
+              disabled={disabled || !activeDayId}
+              onClick={() => {
+                if (activeDayId) {
+                  void addToDay(activeDayId);
+                }
+              }}
+            >
+              <span aria-hidden="true">＋</span>
+              {submitting
+                ? L('place:googlePlaceCard.action.adding')
+                : L('place:googlePlaceCard.action.addSchedule')}
+            </button>
+          </span>
+          {addFailed && (
+            <p className="place-info-action-error" role="alert">
+              {mutationError ??
+                L('place:googlePlaceCard.description.failedAddLocation')}
+            </p>
+          )}
+        </footer>
+      )}
     </MapPopupCardShell>
   );
 }
