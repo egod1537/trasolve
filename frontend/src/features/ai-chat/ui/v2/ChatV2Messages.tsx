@@ -1,5 +1,6 @@
 import { ScrollArea } from '@/shared/ui/ScrollArea';
 import { memo, useLayoutEffect, useState, type RefObject } from 'react';
+import { readChatAssistantDocument } from '@trasolve/shared';
 import { useL } from '@/shared/i18n';
 import { ChatErrorMessage } from '../ChatErrorMessage';
 import type { ChatThread, UiChatMessage } from '../../model/chatTypes';
@@ -133,10 +134,18 @@ export const ChatV2Messages = memo(function ChatV2Messages({
             <ChatV2Progress
               busy
               stage={pending?.stage}
-              summary={pending?.summary}
+              summary={
+                renderAssistantActions
+                  ? undefined
+                  : visibleText(pending?.summary)
+              }
               tools={pending?.toolProgress}
             />
-            {pending?.content && <ChatMarkdown content={pending.content} />}
+            {!renderAssistantActions &&
+              !!pending?.content &&
+              visibleText(pending.content) && (
+                <ChatMarkdown content={pending.content} />
+              )}
           </article>
         )}
         {!sending &&
@@ -179,6 +188,9 @@ const ChatV2Message = memo(function ChatV2Message({
 }) {
   const L = useL();
   const [copied, setCopied] = useState(false);
+  const plain =
+    readChatAssistantDocument(message.content, !!renderAssistantActions)
+      .kind === 'text';
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(message.content);
@@ -199,7 +211,10 @@ const ChatV2Message = memo(function ChatV2Message({
   }
   return (
     <article className="chat-v2-message is-assistant">
-      <ChatV2Progress summary={message.summary} tools={message.toolProgress} />
+      <ChatV2Progress
+        summary={plain ? visibleText(message.summary) : undefined}
+        tools={message.toolProgress}
+      />
       <ChatAssistantBody
         messageId={message.id}
         content={message.content}
@@ -208,25 +223,33 @@ const ChatV2Message = memo(function ChatV2Message({
         renderActions={renderAssistantActions}
       />
       <ChatWebImages images={message.webImages} />
-      <div className="chat-v2-message-actions">
-        <button
-          type="button"
-          onClick={() => void copy()}
-          aria-label={L('common:action.copy')}
-          title={L('common:action.copy')}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            {copied ? (
-              <path d="m5 12 4 4L19 6" />
-            ) : (
-              <>
-                <rect x="8" y="8" width="12" height="12" rx="2" />
-                <path d="M16 8V4H4v12h4" />
-              </>
-            )}
-          </svg>
-        </button>
-      </div>
+      {plain && (
+        <div className="chat-v2-message-actions">
+          <button
+            type="button"
+            onClick={() => void copy()}
+            aria-label={L('common:action.copy')}
+            title={L('common:action.copy')}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {copied ? (
+                <path d="m5 12 4 4L19 6" />
+              ) : (
+                <>
+                  <rect x="8" y="8" width="12" height="12" rx="2" />
+                  <path d="M16 8V4H4v12h4" />
+                </>
+              )}
+            </svg>
+          </button>
+        </div>
+      )}
     </article>
   );
 });
+
+function visibleText(text: string | undefined): string | undefined {
+  return text && readChatAssistantDocument(text).kind === 'text'
+    ? text
+    : undefined;
+}

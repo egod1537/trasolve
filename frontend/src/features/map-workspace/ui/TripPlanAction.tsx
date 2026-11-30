@@ -1,15 +1,9 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { NL, useL } from '@/shared/i18n';
 import { Button } from '@/shared/ui/Button';
 import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
 import { executePreparedTripCommandPlan } from '../ai-command/TripCommandPlanExecutor';
-import { parseTripCommandPlanText } from '../ai-command/TripCommandPlanParser';
+import type { TripCommandPlanParseResult } from '../ai-command/TripCommandPlanParser';
 import {
   createTripPlanRecoveryReceipt,
   type TripPlanRecoveryReceipt,
@@ -19,14 +13,14 @@ import { TripPlanChanges } from './TripPlanChanges';
 import { useTripPlanPreparation } from './useTripPlanPreparation';
 
 export function TripPlanAction({
-  content,
+  parsed,
   requestContext,
   recordRecoveryReceipt,
   placeRequestIsCurrent,
   onApplied,
   onCancel,
 }: {
-  content: string;
+  parsed: TripCommandPlanParseResult;
   requestContext: string | undefined;
   placeRequestIsCurrent: (requestId: string) => boolean;
   recordRecoveryReceipt: (receipt: TripPlanRecoveryReceipt | null) => void;
@@ -36,7 +30,6 @@ export function TripPlanAction({
   const L = useL();
   const { trip, status, error: saveError } = useTripState();
   const controller = useTripEditController();
-  const parsed = useMemo(() => parseTripCommandPlanText(content), [content]);
   const [preparationAttempt, setPreparationAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [awaitingRecovery, setAwaitingRecovery] = useState(false);

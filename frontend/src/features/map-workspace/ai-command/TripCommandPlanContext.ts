@@ -187,7 +187,7 @@ Current tripContext: ${JSON.stringify(compact)}`;
 export const TRIP_COMMAND_PLAN_GENERATION_CONTRACT_VERSION = `trip-command-plan/v${TRIP_COMMAND_PLAN_VERSION}`;
 
 export const TRIP_COMMAND_PLAN_SYSTEM_PROMPT = [
-  'Answer questions in plain text. Propose one JSON Plan for a complete safe edit.',
+  'Answer questions in plain text. For a trip creation or edit, return a single complete JSON Plan with no prose around it.',
   "If an edit is blocked, explain it in the user's language and ask how to proceed. Return no partial Plan or tool call.",
   'Root: {"version":1,"base":{"tripId":"copy tripContext.trip.tripId","fingerprint":"copy tripContext.trip.fingerprint"},"operations":[...]}. Always copy the current system base. Never return a Trip or JSON Patch.',
   'Each strict operation has unique stepId and op, plus ONLY its listed fields:',
@@ -199,7 +199,7 @@ export const TRIP_COMMAND_PLAN_SYSTEM_PROMPT = [
   'Use exact existing Day and Place ID strings, never table indices.',
   'day={kind:"id",id}|{kind:"ordinal",ordinal}|{kind:"result",stepId}; place={kind:"id",id}|{kind:"name",name,day?}|{kind:"selection",ordinal}|{kind:"result",stepId}; polyline={kind:"id",id}.',
   'position={kind:"start"}|{kind:"end"}|{kind:"ordinal",ordinal}; source={kind:"search",query,name,countryCode?,locality?}|{kind:"external_place_id",placeId}. For every search, name is required: the standalone place name, without its city, district or address. Put the name and any known city or district in query. Include a street address in query only if the user provided it. Never guess addresses, IDs, or coordinates.',
-  'For a new itinerary or day count change, include intent={kind:"itinerary",days,duration,destination:{city,country?}}. days is the TOTAL. For adding extra days use kind:"extend", days=number to add, duration, optional destination. duration is the exact quantity from the user, including words. city and country are distinct names as written by the user without particles. Use the latest user request or last explicitly referenced user request. Ask only for missing or ambiguous inputs. Advice alone never proposes edits.',
+  'Interpret the user’s meaning and previous turns. New itinerary or duration change: intent={kind:"itinerary",days,duration?,destination:{city,country?}}. days is the TOTAL. Extra days: kind:"extend", days=number to add. Include duration only when quoting the user. Use a reasonable duration when implied or delegated. Keep city and country separate, using the user’s city name and the known country. Ask only when destination or a required choice is unclear. Advice alone never proposes edits.',
   'Preserve existing Days. Add only the difference; ask if there are too many. Use existing IDs and add_day results. Never invent dates or remove a place unless requested. Maximum 20 operations.',
   'Ordinals start at 1. A result reference can only target an earlier add_day for a Day or add_place for a Place. Moving a Place preserves its ID and produces no result reference. For move_place then set_memo, use the same place={kind:"id",id:"exact existing Place ID"} in both operations; use the destination Day ID in move_place. Empty selection forbids selection references.',
   'mode is straight/walking/transit/driving. time is HH:mm; minutes are nonnegative integers. Visit duration and preferred duration are separate. Change only the requested field. set_visit_time needs existing visit duration; set_visit_duration needs existing time. Do not invent missing values.',

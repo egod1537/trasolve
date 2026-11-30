@@ -13,7 +13,7 @@ import {
 } from './TripCommandPlanItineraryRequest';
 import { TripCommandPlanError } from './TripCommandPlanError';
 import {
-  hasGroundedDuration,
+  conflictsWithDuration,
   isAdviceOnly,
 } from './TripCommandPlanIntentEvidence';
 import {
@@ -94,34 +94,22 @@ export function validateRequestedTripDayTotal(
   trip: Trip,
   userRequest: string | undefined,
   onDiagnostic?: TripPlanDiagnosticSink,
-  previousUserRequest?: string,
 ): void {
-  const detected = classifyTripDayIntent(userRequest);
   const semantic = plan.intent;
-  if (userRequest && isAdviceOnly(userRequest)) {
-    throw intentConflict();
-  }
   if (
-    semantic &&
-    (!hasGroundedDuration(semantic, userRequest ?? '', previousUserRequest) ||
-      (detected.kind === 'TOTAL_PLAN' &&
-        (semantic.kind !== 'itinerary' || semantic.days !== detected.total)) ||
-      (detected.kind === 'INCREMENTAL_ADD' &&
-        (semantic.kind !== 'extend' || semantic.days !== detected.added)) ||
-      (semantic.kind === 'extend' &&
-        detected.kind === 'DAY_CONTENT_EDIT' &&
-        !/추가|연장|늘려|\b(?:extra|longer|add|extend)\b|追加|延長|増や/i.test(
-          userRequest ?? '',
-        )))
+    userRequest &&
+    (isAdviceOnly(userRequest) ||
+      (semantic && conflictsWithDuration(semantic, userRequest)))
   ) {
     throw intentConflict();
   }
-  const intent: DayIntent =
-    detected.kind !== 'DAY_CONTENT_EDIT' || !semantic
-      ? detected
-      : semantic.kind === 'itinerary'
-        ? { kind: 'TOTAL_PLAN', total: semantic.days }
-        : { kind: 'INCREMENTAL_ADD', added: semantic.days };
+  // A structured proposal supplies intent. The legacy classifier applies only
+  // to older plans with no intent, and never has to agree with a second reading.
+  const intent: DayIntent = semantic
+    ? semantic.kind === 'itinerary'
+      ? { kind: 'TOTAL_PLAN', total: semantic.days }
+      : { kind: 'INCREMENTAL_ADD', added: semantic.days }
+    : classifyTripDayIntent(userRequest);
   const additions = plan.operations.filter((op) => op.op === 'add_day').length;
   const existing = trip.days.length;
   const proposed = existing + additions;
