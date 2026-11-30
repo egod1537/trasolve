@@ -22,6 +22,17 @@ export class PlacesHttpError extends Error {
   }
 }
 
+export class PlacesTransportError extends Error {}
+
+export class PlacesResponseError extends Error {
+  public constructor(
+    public readonly stage: 'json' | 'schema',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 type SearchOptions = Omit<PlaceAutocompleteRequest, 'input'> & {
   signal?: AbortSignal;
 };
@@ -38,15 +49,36 @@ async function requestPlaces(
   const response = await fetch(url, {
     ...init,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-  });
-  const body: unknown = response.ok
-    ? await response.json()
-    : await response.json().catch(() => null);
+  }).catch(rethrowPlacesTransportError);
   if (!response.ok) {
-    throwIfExternalApiDisabled(body);
+    throwIfExternalApiDisabled(await response.json().catch(() => null));
     throw new PlacesHttpError(response.status);
   }
-  return body;
+  try {
+    return await response.json();
+  } catch (cause) {
+    if (!(cause instanceof SyntaxError)) {
+      return rethrowPlacesTransportError(cause);
+    }
+    throw new PlacesResponseError(
+      'json',
+      L('errors:places.error.placeSearchResponseFormatIncorrect'),
+    );
+  }
+}
+
+function rethrowPlacesTransportError(cause: unknown): never {
+  if (
+    cause instanceof TypeError ||
+    (cause instanceof DOMException && cause.name === 'TimeoutError')
+  ) {
+    throw new PlacesTransportError(
+      L(
+        'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
+      ),
+    );
+  }
+  throw cause;
 }
 
 export async function searchPlaces(
@@ -69,7 +101,8 @@ export async function searchPlaces(
   );
   const parsed = placeAutocompleteResponseSchema.safeParse(body);
   if (!parsed.success) {
-    throw new Error(
+    throw new PlacesResponseError(
+      'schema',
       L('errors:places.error.placeSearchResponseFormatIncorrect'),
     );
   }
@@ -113,7 +146,8 @@ async function fetchPlaceDetails(
   );
   const parsed = placeDetailsSchema.safeParse(body);
   if (!parsed.success) {
-    throw new Error(
+    throw new PlacesResponseError(
+      'schema',
       L('errors:places.error.venueDetailResponseFormatIncorrect'),
     );
   }

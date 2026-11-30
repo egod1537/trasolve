@@ -20,6 +20,7 @@ import { useL } from '@/shared/i18n';
 import { createTripCommandPlanContext } from '../ai-command/TripCommandPlanContext';
 import { createTripCommandPlanSystemMessages } from '../ai-command/TripCommandPlanContextParts';
 import { parseTripCommandPlanText } from '../ai-command/TripCommandPlanParser';
+import { readFollowUpTripDestination } from '../ai-command/TripCommandPlanDestination';
 
 type Props = {
   mobileScreen?: boolean;
@@ -51,6 +52,7 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
   );
   const getRequestPreamble = async (
     userRequest: string,
+    previousUserRequest?: string,
   ): Promise<ChatRequestPreamble> => {
     // Freeze the selection at send time, before any await, and return it with
     // the system message. It is stored on that request's answer, so the Plan in
@@ -59,9 +61,8 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
     currentRequest.current = id;
     setRequestId(id);
     const selection = [...selectedPlaceIds];
-    const contents = createTripCommandPlanSystemMessages(
-      await createTripCommandPlanContext(trip, selection),
-    );
+    const planContext = await createTripCommandPlanContext(trip, selection);
+    const contents = createTripCommandPlanSystemMessages(planContext);
     contents?.push(...commandAiInstructions(runtime.available));
     const messages = (contents ?? []).map((content) =>
       chatMessageSchema.safeParse({ role: 'system', content }),
@@ -76,8 +77,15 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
       ),
       context: JSON.stringify({
         requestId: id,
-        tripRevision: trip.updatedAt,
+        planBase: {
+          tripId: planContext.trip.tripId,
+          fingerprint: planContext.trip.fingerprint,
+        },
         userRequest,
+        followUpDestination: readFollowUpTripDestination(
+          userRequest,
+          previousUserRequest,
+        ),
         version: 1,
         selectedPlaceIds: selection,
         commandTrip: commandFingerprint(trip),

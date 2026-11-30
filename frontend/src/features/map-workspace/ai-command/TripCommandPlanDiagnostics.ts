@@ -16,9 +16,13 @@ const reasons = [
   'place_matches',
   'place_lookup_limit',
   'lookup_request_failed',
+  'lookup_response_json',
+  'lookup_response_schema',
   'duplicate_days',
   'day_total_mismatch',
   'preview_ready',
+  'base_trip_mismatch',
+  'base_fingerprint_mismatch',
   'prepare_error',
 ] as const;
 export type TripPlanDiagnostic = Readonly<{

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import type {
   Trip,
   TripCommandPlan,
@@ -11,6 +11,9 @@ import {
   type PreparedTripCommandPlan,
 } from '../ai-command/TripCommandPlanExecutor';
 import type { TripPlanPlaceChoice } from '../ai-command/TripCommandPlanPlaceLookup';
+import type { RequestedDestination } from '../ai-command/TripCommandPlanDestination';
+import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
+import { normalizeTripCommandPlanError } from '../ai-command/TripCommandPlanError';
 import {
   createTripPlanPlaceRequests,
   createTripPlanPlaceRequestScope,
@@ -18,8 +21,9 @@ import {
 
 type RequestContext = {
   requestId: string | undefined;
-  tripRevision: string | undefined;
-  userRequest: string | undefined;
+  planBase?: TripCommandPlan['base'];
+  userRequest?: string;
+  followUpDestination?: RequestedDestination;
   selectedPlaceIds: readonly string[];
 };
 
@@ -46,28 +50,46 @@ export function useTripPlanPreparation(
   const [state, setState] = useState<Preparation>();
   const addsPlaces =
     plan?.operations.some(({ op }) => op === 'add_place') ?? false;
-  const allowed =
-    !addsPlaces ||
-    (!!request.requestId &&
-      request.tripRevision === trip.updatedAt &&
-      placeRequestIsCurrent(request.requestId));
-  const currentRequestId = allowed ? request.requestId : undefined;
+  const requestRejection =
+    addsPlaces && plan
+      ? getPlaceRequestRejection(
+          request,
+          plan.base,
+          trip.id,
+          placeRequestIsCurrent,
+        )
+      : undefined;
+  const currentRequestId = requestRejection ? undefined : request.requestId;
+  const editableState = useMemo(
+    () => serializeTripCommandPlanState(trip),
+    [trip],
+  );
+  const tripId = trip.id;
+  const readTrip = useEffectEvent(() => trip);
   const scope = useMemo(
     () => (currentRequestId ? createTripPlanPlaceRequestScope() : undefined),
     [currentRequestId],
   );
   const key = useMemo(
-    () => ({ plan, trip, request, allowed, attempt }),
-    [plan, trip, request, allowed, attempt],
+    () => ({ plan, tripId, editableState, request, requestRejection, attempt }),
+    [plan, tripId, editableState, request, requestRejection, attempt],
   );
 
   useEffect(() => {
-    if (!plan || !allowed) {
+    const debug = import.meta.env.DEV && isDebugMode(window.location.search);
+    if (!plan || requestRejection) {
+      if (debug && requestRejection) {
+        console.debug('trip_plan_prepare', {
+          stage: 'plan',
+          outcome: 'rejected',
+          reason: requestRejection,
+        });
+      }
       return;
     }
+    const snapshot = readTrip();
     const abort = new AbortController();
     const { signal } = abort;
-    const debug = import.meta.env.DEV && isDebugMode(window.location.search);
     const attemptId = debug ? crypto.randomUUID() : undefined;
     let diagnosticCount = 0;
     const current = () =>
@@ -102,7 +124,7 @@ export function useTripPlanPreparation(
       });
     // A superseded render must release its action before it can start a lookup.
     const start = window.requestAnimationFrame(() => {
-      void prepareTripCommandPlan(plan, trip, {
+      void prepareTripCommandPlan(plan, snapshot, {
         signal,
         ...request,
         choosePlace,
@@ -125,19 +147,10 @@ export function useTripPlanPreparation(
               : { key, error: result.error },
           );
         },
-        () => {
-          if (!current()) {
-            return;
+        (cause: unknown) => {
+          if (current()) {
+            setState({ key, error: normalizeTripCommandPlanError(cause) });
           }
-          setState({
-            key,
-            error: {
-              code: 'unsafe_operation',
-              message: L(
-                'map:tripCommandPlanExecutor.prepareTripCommandPlan.message.travelCommandPlanFormatIncorrect',
-              ),
-            },
-          });
         },
       );
     });
@@ -147,16 +160,15 @@ export function useTripPlanPreparation(
     };
   }, [
     addsPlaces,
-    allowed,
     key,
     placeRequestIsCurrent,
     plan,
     request,
+    requestRejection,
     scope,
-    trip,
   ]);
 
-  if (!allowed) {
+  if (requestRejection) {
     return {
       error: {
         code: 'stale_plan',
@@ -167,6 +179,26 @@ export function useTripPlanPreparation(
     };
   }
   return state?.key === key ? state : undefined;
+}
+
+function getPlaceRequestRejection(
+  request: RequestContext,
+  base: TripCommandPlan['base'],
+  tripId: string,
+  isCurrent: (requestId: string) => boolean,
+) {
+  if (!request.requestId || !request.planBase) {
+    return 'request_context_missing';
+  }
+  if (!isCurrent(request.requestId)) {
+    return 'request_superseded';
+  }
+  if (request.planBase.tripId !== tripId || base.tripId !== tripId) {
+    return 'request_trip_mismatch';
+  }
+  if (request.planBase.fingerprint !== base.fingerprint) {
+    return 'request_fingerprint_mismatch';
+  }
 }
 
 function readRequestContext(context: string | undefined): RequestContext {
@@ -185,10 +217,14 @@ function readRequestContext(context: string | undefined): RequestContext {
           'requestId' in value && typeof value.requestId === 'string'
             ? value.requestId
             : undefined,
-        tripRevision:
-          'tripRevision' in value && typeof value.tripRevision === 'string'
-            ? value.tripRevision
+        planBase: readPlanBase(
+          'planBase' in value ? value.planBase : undefined,
+        ),
+        followUpDestination: readDestination(
+          'followUpDestination' in value
+            ? value.followUpDestination
             : undefined,
+        ),
         userRequest:
           'userRequest' in value && typeof value.userRequest === 'string'
             ? value.userRequest
@@ -204,8 +240,36 @@ function readRequestContext(context: string | undefined): RequestContext {
   }
   return {
     requestId: undefined,
-    tripRevision: undefined,
-    userRequest: undefined,
     selectedPlaceIds: [],
   };
+}
+
+function readPlanBase(value: unknown): TripCommandPlan['base'] | undefined {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'tripId' in value &&
+    typeof value.tripId === 'string' &&
+    'fingerprint' in value &&
+    typeof value.fingerprint === 'string'
+  ) {
+    return { tripId: value.tripId, fingerprint: value.fingerprint };
+  }
+}
+
+function readDestination(value: unknown): RequestedDestination | undefined {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'destination' in value &&
+    typeof value.destination === 'string'
+  ) {
+    return {
+      destination: value.destination,
+      qualifier:
+        'qualifier' in value && typeof value.qualifier === 'string'
+          ? value.qualifier
+          : undefined,
+    };
+  }
 }

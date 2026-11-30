@@ -7,7 +7,10 @@ import {
   type TripPlanPlaceRequests,
 } from './TripCommandPlanPlaceRequests';
 import type { TripPlanPlaceResolution } from './TripCommandPlanPlaceLookup';
-import { resolvePlanDestination } from './TripCommandPlanDestination';
+import {
+  resolvePlanDestination,
+  type RequestedDestination,
+} from './TripCommandPlanDestination';
 import { validateRequestedTripDayTotal } from './TripCommandPlanDayCount';
 import {
   reconcileDayRouteSegments,
@@ -89,6 +92,7 @@ export type ExecutePreparedTripCommandPlanResult =
 
 export type PrepareTripCommandPlanOptions = {
   userRequest?: string;
+  followUpDestination?: RequestedDestination;
   selectedPlaceIds?: readonly string[];
   signal?: AbortSignal;
   onDiagnostic?: TripPlanDiagnosticSink;
@@ -131,7 +135,7 @@ export async function prepareTripCommandPlan(
   try {
     options.signal?.throwIfAborted();
     const initialTrip = tripSchema.parse(structuredClone(currentTrip));
-    await validateBase(plan, initialTrip);
+    await validateBase(plan, initialTrip, options.onDiagnostic);
     options.signal?.throwIfAborted();
     const selectedPlaceIds = validateSelection(
       options.selectedPlaceIds ?? [],
@@ -150,6 +154,7 @@ export async function prepareTripCommandPlan(
       placeRequests,
       options.userRequest,
       options.onDiagnostic,
+      options.followUpDestination,
     );
     const stepIndexes = createStepIndexes(plan);
     const stepResultKinds = new Map<
@@ -230,10 +235,15 @@ export async function prepareTripCommandPlan(
       }),
     };
   } catch (cause) {
-    return {
-      success: false,
-      error: normalizeTripCommandPlanError(cause),
-    };
+    const error = normalizeTripCommandPlanError(cause);
+    if (error.code === 'internal_error' && !options.signal?.aborted) {
+      reportTripPlanDiagnostic(options.onDiagnostic, {
+        stage: 'plan',
+        outcome: 'rejected',
+        reason: 'prepare_error',
+      });
+    }
+    return { success: false, error };
   }
 }
 

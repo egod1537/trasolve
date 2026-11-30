@@ -12,7 +12,7 @@ import {
 } from './TripCommandPlanDiagnostics';
 import {
   TripCommandPlanError,
-  retryableTripPlanLookupError,
+  classifyTripPlanLookupError,
 } from './TripCommandPlanError';
 import {
   matchesDestination,
@@ -26,6 +26,7 @@ import {
   matchingPlaceLanguage,
   type TripPlanPlaceRequests,
 } from './TripCommandPlanPlaceRequests';
+import { PlacesResponseError } from '@/shared/api/places';
 
 type PlaceSearch = Extract<TripCommandPlanAddPlaceSource, { kind: 'search' }>;
 type Report = (event: TripPlanDiagnostic) => void;
@@ -145,18 +146,14 @@ export async function lookupTripCommandPlanPlace(
     report({
       stage: 'place',
       outcome: 'rejected',
-      reason: 'lookup_request_failed',
+      reason:
+        cause instanceof PlacesResponseError
+          ? cause.stage === 'json'
+            ? 'lookup_response_json'
+            : 'lookup_response_schema'
+          : 'lookup_request_failed',
     });
-    throw (
-      retryableTripPlanLookupError(cause, stepId) ??
-      new TripCommandPlanError(
-        'unresolved_target',
-        L(
-          'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
-        ),
-        stepId,
-      )
-    );
+    throw classifyTripPlanLookupError(cause, stepId) ?? cause;
   }
 }
 

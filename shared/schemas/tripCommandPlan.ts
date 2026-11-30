@@ -213,9 +213,12 @@ export const tripCommandPlanValidationErrorCodeSchema = z.enum([
   'unresolved_target',
   'ambiguous_target',
   'lookup_unavailable',
+  'lookup_invalid_response',
+  'lookup_failed',
   'place_lookup_limit',
   'stale_plan',
   'unsafe_operation',
+  'internal_error',
 ]);
 
 export const tripCommandPlanValidationErrorSchema = z.strictObject({
