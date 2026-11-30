@@ -13,6 +13,10 @@ import {
 } from './TripCommandPlanItineraryRequest';
 import { TripCommandPlanError } from './TripCommandPlanError';
 import {
+  hasGroundedDuration,
+  isAdviceOnly,
+} from './TripCommandPlanIntentEvidence';
+import {
   reportTripPlanDiagnostic,
   type TripPlanDiagnosticSink,
 } from './TripCommandPlanDiagnostics';
@@ -90,8 +94,34 @@ export function validateRequestedTripDayTotal(
   trip: Trip,
   userRequest: string | undefined,
   onDiagnostic?: TripPlanDiagnosticSink,
+  previousUserRequest?: string,
 ): void {
-  const intent = classifyTripDayIntent(userRequest);
+  const detected = classifyTripDayIntent(userRequest);
+  const semantic = plan.intent;
+  if (userRequest && isAdviceOnly(userRequest)) {
+    throw intentConflict();
+  }
+  if (
+    semantic &&
+    (!hasGroundedDuration(semantic, userRequest ?? '', previousUserRequest) ||
+      (detected.kind === 'TOTAL_PLAN' &&
+        (semantic.kind !== 'itinerary' || semantic.days !== detected.total)) ||
+      (detected.kind === 'INCREMENTAL_ADD' &&
+        (semantic.kind !== 'extend' || semantic.days !== detected.added)) ||
+      (semantic.kind === 'extend' &&
+        detected.kind === 'DAY_CONTENT_EDIT' &&
+        !/추가|연장|늘려|\b(?:extra|longer|add|extend)\b|追加|延長|増や/i.test(
+          userRequest ?? '',
+        )))
+  ) {
+    throw intentConflict();
+  }
+  const intent: DayIntent =
+    detected.kind !== 'DAY_CONTENT_EDIT' || !semantic
+      ? detected
+      : semantic.kind === 'itinerary'
+        ? { kind: 'TOTAL_PLAN', total: semantic.days }
+        : { kind: 'INCREMENTAL_ADD', added: semantic.days };
   const additions = plan.operations.filter((op) => op.op === 'add_day').length;
   const existing = trip.days.length;
   const proposed = existing + additions;
@@ -128,8 +158,12 @@ export function validateRequestedTripDayTotal(
     requestedDays: expected,
     proposedDays: proposed,
   });
-  throw new TripCommandPlanError(
-    'unsafe_operation',
+  throw intentConflict();
+}
+
+export function intentConflict() {
+  return new TripCommandPlanError(
+    'intent_conflict',
     L(
       'map:tripCommandPlanError.normalizeTripCommandPlanError.message.travelOrderPlanCannotBeSafely',
     ),

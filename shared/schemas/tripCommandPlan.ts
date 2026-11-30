@@ -191,6 +191,18 @@ export const tripCommandPlanOperationSchema = z.discriminatedUnion('op', [
   }),
 ]);
 
+const itineraryIntentSchema = z.strictObject({
+  kind: z.enum(['itinerary', 'extend']),
+  days: z.number().int().min(1).max(TRIP_MAX_DAYS),
+  duration: z.string().trim().min(1).max(48),
+  destination: z
+    .strictObject({
+      city: z.string().trim().min(1).max(100),
+      country: z.string().trim().min(1).max(100).optional(),
+    })
+    .optional(),
+});
+
 export const tripCommandPlanSchema = z.strictObject({
   version: z.literal(TRIP_COMMAND_PLAN_VERSION),
   base: z.strictObject({
@@ -201,6 +213,7 @@ export const tripCommandPlanSchema = z.strictObject({
       .max(TRIP_COMMAND_PLAN_FINGERPRINT_MAX_LENGTH)
       .refine((value) => value.trim().length > 0),
   }),
+  intent: itineraryIntentSchema.optional(),
   operations: z
     .array(tripCommandPlanOperationSchema)
     .min(1)
@@ -212,6 +225,10 @@ export const tripCommandPlanValidationErrorCodeSchema = z.enum([
   'unsupported_operation',
   'unresolved_target',
   'ambiguous_target',
+  'destination_required',
+  'destination_ambiguous',
+  'destination_not_found',
+  'intent_conflict',
   'lookup_unavailable',
   'lookup_invalid_response',
   'lookup_failed',

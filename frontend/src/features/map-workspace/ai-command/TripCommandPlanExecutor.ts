@@ -7,11 +7,16 @@ import {
   type TripPlanPlaceRequests,
 } from './TripCommandPlanPlaceRequests';
 import type { TripPlanPlaceResolution } from './TripCommandPlanPlaceLookup';
+import { resolvePlanDestination } from './TripCommandPlanDestination';
+import type { RequestedDestination } from './TripCommandPlanRequestedDestination';
 import {
-  resolvePlanDestination,
-  type RequestedDestination,
-} from './TripCommandPlanDestination';
-import { validateRequestedTripDayTotal } from './TripCommandPlanDayCount';
+  intentConflict,
+  validateRequestedTripDayTotal,
+} from './TripCommandPlanDayCount';
+import {
+  explicitDayScope,
+  permitsPlaceRemoval,
+} from './TripCommandPlanIntentEvidence';
 import {
   reconcileDayRouteSegments,
   tripCommandPlanSchema,
@@ -42,6 +47,7 @@ import {
   type TripCommandPlanRisk,
 } from '@/features/map-workspace/ai-command/TripCommandPlanRisk';
 import {
+  resolveTripCommandPlanPlace,
   type TripCommandPlanResultBinding,
   type TripCommandPlanResultKind,
 } from '@/features/map-workspace/ai-command/TripCommandPlanResolver';
@@ -92,6 +98,7 @@ export type ExecutePreparedTripCommandPlanResult =
 
 export type PrepareTripCommandPlanOptions = {
   userRequest?: string;
+  previousUserRequest?: string;
   followUpDestination?: RequestedDestination;
   selectedPlaceIds?: readonly string[];
   signal?: AbortSignal;
@@ -146,6 +153,7 @@ export async function prepareTripCommandPlan(
       initialTrip,
       options.userRequest,
       options.onDiagnostic,
+      options.previousUserRequest,
     );
     const placeRequests =
       options.placeRequests ?? createTripPlanPlaceRequests(options.signal);
@@ -155,6 +163,8 @@ export async function prepareTripCommandPlan(
       options.userRequest,
       options.onDiagnostic,
       options.followUpDestination,
+      options.previousUserRequest,
+      options.choosePlace,
     );
     const stepIndexes = createStepIndexes(plan);
     const stepResultKinds = new Map<
@@ -185,6 +195,24 @@ export async function prepareTripCommandPlan(
         stepIndex,
         stepId: operation.stepId,
       };
+      if (operation.op === 'remove_place') {
+        const placeId = resolveTripCommandPlanPlace(operation.place, context);
+        const target = workingTrip.days
+          .flatMap((day) => day.places)
+          .find(({ id }) => id === placeId);
+        if (
+          target &&
+          !permitsPlaceRemoval(
+            options.userRequest,
+            options.previousUserRequest,
+            target.name,
+            operation.place.kind === 'selection',
+            plan.operations.some(({ op }) => op === 'add_place'),
+          )
+        ) {
+          throw intentConflict();
+        }
+      }
       const adapted = await adaptTripCommandPlanOperation(operation, context, {
         requests: placeRequests,
         signal: options.signal,
@@ -206,6 +234,7 @@ export async function prepareTripCommandPlan(
       }
     }
 
+    validateDayScope(initialTrip, workingTrip, options.userRequest);
     const baseState = serializeTripCommandPlanState(initialTrip);
     const diff = computeTripCommandPlanDiff(initialTrip, workingTrip);
     const risk = computeTripCommandPlanRisk(plan);
@@ -309,6 +338,31 @@ export async function executePreparedTripCommandPlan(
                   ),
           },
   };
+}
+
+function validateDayScope(
+  before: Trip,
+  after: Trip,
+  request: string | undefined,
+) {
+  const { only, firstUnchanged } = explicitDayScope(request);
+  if (!only && !firstUnchanged) {
+    return;
+  }
+  const changed = before.days.some((day, index) => {
+    const protectedDay =
+      (firstUnchanged && index === 0) || (only && index + 1 !== only);
+    const next = after.days[index];
+    return (
+      protectedDay &&
+      (!next ||
+        serializeTripCommandPlanState({ ...before, days: [day] }) !==
+          serializeTripCommandPlanState({ ...before, days: [next] }))
+    );
+  });
+  if (changed || (only && after.days.length !== before.days.length)) {
+    throw intentConflict();
+  }
 }
 
 function applyCommandForPreflight(trip: Trip, command: TripCommand): Trip {

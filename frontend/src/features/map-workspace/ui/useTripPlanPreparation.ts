@@ -11,7 +11,7 @@ import {
   type PreparedTripCommandPlan,
 } from '../ai-command/TripCommandPlanExecutor';
 import type { TripPlanPlaceChoice } from '../ai-command/TripCommandPlanPlaceLookup';
-import type { RequestedDestination } from '../ai-command/TripCommandPlanDestination';
+import type { RequestedDestination } from '../ai-command/TripCommandPlanRequestedDestination';
 import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
 import { normalizeTripCommandPlanError } from '../ai-command/TripCommandPlanError';
 import {
@@ -23,6 +23,7 @@ type RequestContext = {
   requestId: string | undefined;
   planBase?: TripCommandPlan['base'];
   userRequest?: string;
+  previousUserRequest?: string;
   followUpDestination?: RequestedDestination;
   selectedPlaceIds: readonly string[];
 };
@@ -50,16 +51,11 @@ export function useTripPlanPreparation(
   const [state, setState] = useState<Preparation>();
   const addsPlaces =
     plan?.operations.some(({ op }) => op === 'add_place') ?? false;
-  const requestRejection =
-    addsPlaces && plan
-      ? getPlaceRequestRejection(
-          request,
-          plan.base,
-          trip.id,
-          placeRequestIsCurrent,
-        )
-      : undefined;
-  const currentRequestId = requestRejection ? undefined : request.requestId;
+  const requestRejection = plan
+    ? getRequestRejection(request, plan.base, trip.id, placeRequestIsCurrent)
+    : undefined;
+  const currentRequestId =
+    addsPlaces && !requestRejection ? request.requestId : undefined;
   const editableState = useMemo(
     () => serializeTripCommandPlanState(trip),
     [trip],
@@ -94,8 +90,8 @@ export function useTripPlanPreparation(
     let diagnosticCount = 0;
     const current = () =>
       !signal.aborted &&
-      (!addsPlaces ||
-        (!!request.requestId && placeRequestIsCurrent(request.requestId)));
+      !!request.requestId &&
+      placeRequestIsCurrent(request.requestId);
     const choosePlace = (offer: TripPlanPlaceChoice) =>
       new Promise<string>((resolve, reject) => {
         signal.throwIfAborted();
@@ -158,15 +154,7 @@ export function useTripPlanPreparation(
       window.cancelAnimationFrame(start);
       abort.abort();
     };
-  }, [
-    addsPlaces,
-    key,
-    placeRequestIsCurrent,
-    plan,
-    request,
-    requestRejection,
-    scope,
-  ]);
+  }, [key, placeRequestIsCurrent, plan, request, requestRejection, scope]);
 
   if (requestRejection) {
     return {
@@ -181,7 +169,7 @@ export function useTripPlanPreparation(
   return state?.key === key ? state : undefined;
 }
 
-function getPlaceRequestRejection(
+function getRequestRejection(
   request: RequestContext,
   base: TripCommandPlan['base'],
   tripId: string,
@@ -228,6 +216,11 @@ function readRequestContext(context: string | undefined): RequestContext {
         userRequest:
           'userRequest' in value && typeof value.userRequest === 'string'
             ? value.userRequest
+            : undefined,
+        previousUserRequest:
+          'previousUserRequest' in value &&
+          typeof value.previousUserRequest === 'string'
+            ? value.previousUserRequest
             : undefined,
         selectedPlaceIds:
           Array.isArray(ids) && ids.every((id) => typeof id === 'string')

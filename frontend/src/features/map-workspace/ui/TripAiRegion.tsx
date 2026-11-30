@@ -21,7 +21,7 @@ import { useL } from '@/shared/i18n';
 import { createTripCommandPlanContext } from '../ai-command/TripCommandPlanContext';
 import { createTripCommandPlanSystemMessages } from '../ai-command/TripCommandPlanContextParts';
 import { parseTripCommandPlanText } from '../ai-command/TripCommandPlanParser';
-import { readFollowUpTripDestination } from '../ai-command/TripCommandPlanDestination';
+import { readFollowUpTripDestination } from '../ai-command/TripCommandPlanRequestedDestination';
 
 type Props = {
   mobileScreen?: boolean;
@@ -85,6 +85,7 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
           fingerprint: planContext.trip.fingerprint,
         },
         userRequest,
+        previousUserRequest,
         followUpDestination: readFollowUpTripDestination(
           userRequest,
           previousUserRequest,
@@ -124,7 +125,7 @@ function renderTripAssistantActions(
 ) {
   const command = readCommandProposal(content);
   const parsed = parseTripCommandPlanText(content);
-  if (command || parsed.success || parsed.error.kind === 'schema_invalid') {
+  if (command || parsed.success || parsed.error.kind !== 'json_parse') {
     return (
       <TripAssistantAction
         command={command}

@@ -79,6 +79,11 @@ function addition(
   };
 }
 
+export function koreanCount(value: string): number {
+  const index = koreanCounts.indexOf(value);
+  return index < 0 ? NaN : index + 1;
+}
+
 export function englishCount(value: string | undefined): number {
   if (!value || /^(?:a|an|another)$/i.test(value)) {
     return 1;

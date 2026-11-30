@@ -13,12 +13,17 @@ import {
   TripCommandPlanError,
   classifyTripPlanLookupError,
 } from './TripCommandPlanError';
-import { classifyTripDayIntent } from './TripCommandPlanDayCount';
 import {
-  isValidItineraryDuration,
-  koreanItineraryDuration,
-  readLocalizedItineraryRequest,
-} from './TripCommandPlanItineraryRequest';
+  classifyTripDayIntent,
+  intentConflict,
+} from './TripCommandPlanDayCount';
+import { isCountryLabel } from './TripCommandPlanIntentEvidence';
+import type { TripPlanPlaceResolution } from './TripCommandPlanPlaceLookup';
+import {
+  readExplicitTripRequest,
+  resolveGroundedDestination,
+  type RequestedDestination,
+} from './TripCommandPlanRequestedDestination';
 import {
   normalizePlaceLabel,
   normalizeAdministrativeRegionLabel,
@@ -27,106 +32,55 @@ import {
 } from './TripCommandPlanPlaceMatch';
 import { PlacesResponseError } from '@/shared/api/places';
 
-export type RequestedDestination = {
-  destination: string;
-  qualifier?: string;
-};
-
-const affirmativePrefix = /^(?:네|예|그럼|좋아요)[,，]?\s+/u;
 type PlaceSuggestion = PlaceAutocompleteResponse['suggestions'][number];
 
-/** Explicit duration syntax only; season adjectives never become invented dates. */
-export function readExplicitTripRequest(
-  text: string | undefined,
-): RequestedDestination | undefined {
-  const request = text?.normalize('NFKC').trim() ?? '';
-  const localized = readLocalizedItineraryRequest(request);
-  if (localized) {
-    return localized.destination &&
-      isValidItineraryDuration(localized.days, localized.nights)
-      ? { destination: localized.destination, qualifier: localized.qualifier }
-      : undefined;
-  }
-  const korean = request
-    .replace(affirmativePrefix, '')
-    .replace(
-      /^(?:현재\s*)?(?:(?:이|빈|새)\s+)?(?:여행|일정|지도)에(?:다가)?\s+/u,
-      '',
-    );
-  const duration = koreanItineraryDuration.exec(korean);
-  if (
-    !duration ||
-    !isValidItineraryDuration(
-      Number(duration[2]),
-      duration[1] ? Number(duration[1]) : undefined,
-    )
-  ) {
-    return undefined;
-  }
-  const leading = korean.slice(0, duration.index).trim();
-  const trailing = korean.slice(duration.index + duration[0].length);
-  const destination = leading
-    ? /^(?!.*(?:연결|제외하고|입력한|말한|순서대로|그대로))[^\d\n,;!?。]+$/u.test(
-        leading,
-      )
-      ? leading.replace(/(?:에서|\s+여행)$/u, '').trim()
-      : undefined
-    : /^\s*(?:간|짜리|동안)?\s+([^\d\n,;!?。]+?)\s+(?:여행|일정|계획)(?=\s|[을를]|$)/u
-        .exec(trailing)?.[1]
-        ?.replace(/에서$/u, '')
-        .trim();
-  return destination ? { destination } : undefined;
-}
-
-/** Inherit a destination only for an explicit reference to the prior request. */
-export function readFollowUpTripDestination(
-  text: string,
-  previousUserRequest?: string,
-): RequestedDestination | undefined {
-  const request = text.normalize('NFKC').trim();
-  if (
-    readExplicitTripRequest(request) ||
-    !/^(?:네|예|그럼|좋아요)[,，]?\s+(?:(?:직선\s*연결|연결선|이동\s*방식|경로)(?:\s*요청)?(?:은|을)?\s*(?:제외하고|빼고|생략하고)\s+)?(?:(?:앞서\s*)?(?:입력한|말한|정한)\s*)(?:장소(?:의)?\s*)?(?:순서대로|그대로)\s+\d+\s*일\s*(?:여행\s*)?(?:일정|계획)(?:을|를)?\s*(?:다시\s*)?(?:(?:만들어|짜|세워)(?:\s*줘|\s*주세요)|부탁(?:해|합니다))[.!?。]?$/u.test(
-      request,
-    )
-  ) {
-    return undefined;
-  }
-  const current = classifyTripDayIntent(request);
-  const previous = classifyTripDayIntent(previousUserRequest);
-  return current.kind === 'TOTAL_PLAN' &&
-    previous.kind === 'TOTAL_PLAN' &&
-    current.total === previous.total
-    ? readExplicitTripRequest(previousUserRequest)
-    : undefined;
-}
-
-export function destinationError(): TripCommandPlanError {
+function destinationError(
+  code:
+    'destination_required' | 'destination_ambiguous' | 'destination_not_found',
+) {
   return new TripCommandPlanError(
-    'ambiguous_target',
-    L('map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult'),
+    code,
+    code === 'destination_ambiguous'
+      ? L('map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult')
+      : code === 'destination_not_found'
+        ? L('place:mapSearchToolbar.description.noSearchResults')
+        : L('map:tripCommandPlanResolver.error.locationDestinationNotFound'),
   );
 }
+
 export async function resolvePlanDestination(
   plan: TripCommandPlan,
   requests: TripPlanPlaceRequests,
   userRequest?: string,
   onDiagnostic?: TripPlanDiagnosticSink,
   followUpDestination?: RequestedDestination,
+  previousUserRequest?: string,
+  choosePlace?: TripPlanPlaceResolution['choosePlace'],
 ): Promise<VerifiedDestination | undefined> {
-  if (!plan.operations.some((op) => op.op === 'add_place')) {
+  const firstPlace = plan.operations.find((op) => op.op === 'add_place');
+  if (!firstPlace) {
     return undefined;
   }
-  const explicit = readExplicitTripRequest(userRequest) ?? followUpDestination;
+  const proposed = plan.intent?.destination;
+  const explicit = proposed
+    ? resolveGroundedDestination(
+        proposed,
+        userRequest ?? '',
+        previousUserRequest,
+      )
+    : (readExplicitTripRequest(userRequest) ?? followUpDestination);
   const newDays = plan.operations.filter((op) => op.op === 'add_day').length;
   if (!explicit) {
-    if (newDays && classifyTripDayIntent(userRequest).kind === 'TOTAL_PLAN') {
+    if (
+      (newDays && classifyTripDayIntent(userRequest).kind === 'TOTAL_PLAN') ||
+      plan.intent?.kind === 'itinerary'
+    ) {
       reportTripPlanDiagnostic(onDiagnostic, {
         stage: 'destination',
         outcome: 'rejected',
         reason: 'destination_context',
       });
-      throw destinationError();
+      throw destinationError('destination_required');
     }
     return undefined;
   }
@@ -134,7 +88,19 @@ export async function resolvePlanDestination(
   // before any lookup. This resolver checks destination identity only.
   let destination: VerifiedDestination;
   try {
-    destination = await lookupDestination(explicit, requests, onDiagnostic);
+    destination = await lookupDestination(
+      explicit,
+      requests,
+      onDiagnostic,
+      choosePlace &&
+        ((candidates) =>
+          choosePlace({
+            kind: 'destination',
+            stepId: firstPlace.stepId,
+            name: explicit.destination,
+            candidates,
+          })),
+    );
   } catch (cause) {
     if (!(cause instanceof TripCommandPlanError)) {
       reportTripPlanDiagnostic(onDiagnostic, {
@@ -165,153 +131,174 @@ export async function resolvePlanDestination(
         hasLocality: !!source.locality,
         hasCountryCode: !!source.countryCode,
       });
-      throw destinationError();
+      throw intentConflict();
     }
   }
   return destination;
 }
+type DestinationChoice = (
+  candidates: readonly Pick<PlaceDetails, 'id' | 'name' | 'address'>[],
+) => Promise<string>;
+
 async function lookupDestination(
-  { destination: query, qualifier }: RequestedDestination,
+  requested: RequestedDestination,
   requests: TripPlanPlaceRequests,
   onDiagnostic?: TripPlanDiagnosticSink,
+  choose?: DestinationChoice,
 ): Promise<VerifiedDestination> {
+  const { destination: query, qualifier, countryCode } = requested;
   const search = qualifier ? `${query}, ${qualifier}` : query;
-  const response = await requests.search(search);
-  const { candidate, enclosing, candidateCount } = selectDestinationCandidate(
-    response.suggestions,
-    query,
+  const first = await requests.search(search, countryCode);
+  let matches = await verifyDestinationCandidates(
+    first.suggestions,
+    requested,
+    requests,
     onDiagnostic,
   );
+  if (!matches.length && search !== query) {
+    const alternate = await requests.search(query, countryCode);
+    matches = await verifyDestinationCandidates(
+      alternate.suggestions,
+      requested,
+      requests,
+      onDiagnostic,
+    );
+  }
+
+  if (!matches.length) {
+    reportTripPlanDiagnostic(onDiagnostic, {
+      stage: 'destination',
+      outcome: 'rejected',
+      reason: 'destination_candidates',
+    });
+    throw destinationError('destination_not_found');
+  }
+  // A locality contained in one identically named region is the narrower match.
+  const city = matches.find((match) => match.destination.kind === 'city');
+  const region = matches.find((match) => match.destination.kind === 'region');
+  const unique =
+    matches.length === 1
+      ? matches[0]
+      : matches.length === 2 &&
+          city &&
+          region &&
+          isInVerifiedRegion(city.place, region.place, region.place.id)
+        ? city
+        : undefined;
+  if (unique) {
+    return unique.destination;
+  }
+  const id = await choose?.(matches.map(({ place }) => place));
+  const selected = matches.find(({ place }) => place.id === id);
+  if (!selected) {
+    throw destinationError('destination_ambiguous');
+  }
+  return selected.destination;
+}
+
+async function verifyDestinationCandidates(
+  suggestions: readonly PlaceSuggestion[],
+  requested: RequestedDestination,
+  requests: TripPlanPlaceRequests,
+  onDiagnostic?: TripPlanDiagnosticSink,
+): Promise<{ place: PlaceDetails; destination: VerifiedDestination }[]> {
+  const { destination: query, qualifier, countryCode } = requested;
+  const typed = suggestions.filter(
+    (candidate) =>
+      isLocality(candidate) ||
+      candidate.types.includes('administrative_area_level_1'),
+  );
+  const unique = [
+    ...new Map(
+      typed.map((candidate) => [candidate.placeId, candidate]),
+    ).values(),
+  ];
+  const normalizedMatches = unique.filter((candidate) => {
+    const kind = isLocality(candidate) ? 'city' : 'region';
+    return (
+      normalizeAdministrativeRegionLabel(candidate.text, kind) ===
+      normalizeAdministrativeRegionLabel(query, kind)
+    );
+  });
+  const candidates = normalizedMatches.length ? normalizedMatches : unique;
+  if (candidates.length > 5) {
+    throw destinationError('destination_ambiguous');
+  }
   const languageCode = /[가-힣]/u.test(query)
     ? 'ko'
     : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query)
       ? 'ja'
       : 'en';
-  const [city, enclosingRegion] = await Promise.all([
-    requests.details(candidate.placeId, languageCode),
-    enclosing && requests.details(enclosing.placeId, languageCode),
-  ]);
-  const kind = isLocality(candidate) ? 'city' : 'region';
-  // The frozen request text is the authority. Neither a search label nor an ID
-  // is proof that the returned Details describe the user's destination.
-  const requestedRegion = normalizeAdministrativeRegionLabel(query, kind);
-  const matchesRequest = (label: string): boolean =>
-    requestedRegion.length > 0 &&
-    normalizeAdministrativeRegionLabel(label, kind) === requestedRegion;
-  const names = regionNames(city, kind).filter(matchesRequest);
-  if (
-    city.id !== candidate.placeId ||
-    !city.countryCode ||
-    !city.address?.trim() ||
-    !matchesRequest(city.name) ||
-    !names.length ||
-    (qualifier && !matchesQualifier(city, qualifier)) ||
-    (enclosing &&
-      (!enclosingRegion ||
-        !isInVerifiedRegion(city, enclosingRegion, enclosing.placeId)))
-  ) {
-    reportTripPlanDiagnostic(onDiagnostic, {
-      stage: 'destination',
-      outcome: 'rejected',
-      reason: 'destination_details',
-      candidateCount,
-      matchCount: 0,
-      identityMatch: city.id === candidate.placeId,
-      countryPresent: !!city.countryCode,
-      addressPresent: !!city.address?.trim(),
-      labelMatch: matchesRequest(city.name),
-      typedRegionMatch: names.length > 0,
+  const matches = [];
+  for (const candidate of candidates) {
+    const kind = isLocality(candidate) ? 'city' : 'region';
+    const place = await requests.details(candidate.placeId, languageCode);
+    if (
+      place.id !== candidate.placeId ||
+      !place.countryCode ||
+      !place.address?.trim() ||
+      (countryCode && countryCode !== place.countryCode)
+    ) {
+      continue;
+    }
+    const versions = await getDestinationLanguages(
+      place,
+      languageCode,
+      requests,
+      onDiagnostic,
+    );
+    if (!versions.length) {
+      continue;
+    }
+    const key = normalizeAdministrativeRegionLabel(query, kind);
+    const names = versions.flatMap((version) => regionNames(version, kind));
+    const typedMatch = names.some(
+      (name) => normalizeAdministrativeRegionLabel(name, kind) === key,
+    );
+    const labelMatch = versions.some(
+      (version) =>
+        normalizeAdministrativeRegionLabel(version.name, kind) === key,
+    );
+    const localityAliases = [
+      ...new Set([...names, ...versions.map((version) => version.name)]),
+    ];
+    if (
+      !key ||
+      !typedMatch ||
+      !labelMatch ||
+      (qualifier &&
+        !versions.some((version) => matchesQualifier(version, qualifier)) &&
+        !isCountryLabel(place.countryCode, qualifier)) ||
+      !addressIncludesDestination(place.address, localityAliases, kind)
+    ) {
+      continue;
+    }
+    const aliases = [
+      ...new Set([
+        ...localityAliases,
+        ...versions.flatMap((version) => regionNames(version, 'country')),
+      ]),
+    ];
+    const destination = Object.freeze({
+      requestedLabel: query,
+      languageCode,
+      countryCode: place.countryCode,
+      kind,
+      names: Object.freeze(names),
+      aliases: Object.freeze(aliases),
+      localityAliases: Object.freeze(localityAliases),
     });
-    throw destinationError();
-  }
-  const versions = await getDestinationLanguages(
-    city,
-    languageCode,
-    requests,
-    onDiagnostic,
-  );
-  const verifiedNames = [
-    ...new Set([query, ...versions.flatMap((p) => regionNames(p, kind))]),
-  ];
-  const localityAliases = [
-    ...new Set([...verifiedNames, ...versions.map((p) => p.name)]),
-  ];
-  if (!addressIncludesDestination(city.address, localityAliases, kind)) {
-    reportTripPlanDiagnostic(onDiagnostic, {
-      stage: 'destination',
-      outcome: 'rejected',
-      reason: 'destination_address',
-    });
-    throw destinationError();
+    matches.push({ place, destination });
   }
   reportTripPlanDiagnostic(onDiagnostic, {
     stage: 'destination',
-    outcome: 'resolved',
+    outcome: matches.length ? 'resolved' : 'rejected',
     reason: 'destination_details',
-    candidateCount,
-    matchCount: 1,
-  });
-  return Object.freeze({
-    requestedLabel: query,
-    languageCode,
-    countryCode: city.countryCode,
-    kind,
-    names: Object.freeze(verifiedNames),
-    aliases: Object.freeze([
-      ...localityAliases,
-      ...versions.flatMap((p) => regionNames(p, 'country')),
-    ]),
-    localityAliases: Object.freeze(localityAliases),
-  });
-}
-
-function selectDestinationCandidate(
-  suggestions: readonly PlaceSuggestion[],
-  query: string,
-  onDiagnostic: TripPlanDiagnosticSink | undefined,
-): {
-  candidate: PlaceSuggestion;
-  enclosing?: PlaceSuggestion;
-  candidateCount: number;
-} {
-  const places = suggestions.filter(
-    (p) => isLocality(p) || p.types.includes('administrative_area_level_1'),
-  );
-  const unique = [...new Map(places.map((p) => [p.placeId, p])).values()];
-  const exact = unique.filter(
-    (p) => normalizePlaceLabel(p.text) === normalizePlaceLabel(query),
-  );
-  const matches = exact.length
-    ? exact
-    : unique.filter((p) => {
-        const kind = isLocality(p) ? 'city' : 'region';
-        return (
-          normalizeAdministrativeRegionLabel(p.text, kind) ===
-          normalizeAdministrativeRegionLabel(query, kind)
-        );
-      });
-  const selected = unique.length === 1 ? unique : matches;
-  if (selected.length === 1) {
-    return { candidate: selected[0], candidateCount: unique.length };
-  }
-  const locality = selected.find(isLocality);
-  const region = selected.find((p) => !isLocality(p));
-  if (selected.length === 2 && locality && region) {
-    return {
-      candidate: locality,
-      enclosing: region,
-      candidateCount: unique.length,
-    };
-  }
-  reportTripPlanDiagnostic(onDiagnostic, {
-    stage: 'destination',
-    outcome: 'rejected',
-    reason: 'destination_candidates',
     autocompleteCount: suggestions.length,
-    candidateCount: unique.length,
-    matchCount: selected.length,
+    candidateCount: candidates.length,
+    matchCount: matches.length,
   });
-  throw destinationError();
+  return matches;
 }
 
 async function getDestinationLanguages(
@@ -340,7 +327,7 @@ async function getDestinationLanguages(
       outcome: 'rejected',
       reason: 'destination_translations',
     });
-    throw destinationError();
+    return [];
   }
   return [place, ...versions.filter((version) => version !== place)];
 }

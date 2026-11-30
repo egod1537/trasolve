@@ -33,6 +33,7 @@ type Report = (event: TripPlanDiagnostic) => void;
 type PlaceMatches = Record<PlaceNameMatch, PlaceDetails[]>;
 
 export type TripPlanPlaceChoice = Readonly<{
+  kind?: 'destination';
   stepId: TripCommandPlanStepId;
   name: string;
   candidates: readonly Pick<PlaceDetails, 'id' | 'name' | 'address'>[];
@@ -187,7 +188,13 @@ async function findPlaceMatches(
     }
   }
   if (!matches.qualified.length && !matches.exact.length) {
-    await matchPlaceTranslations(source, resolution, matches, untranslated);
+    await matchPlaceTranslations(
+      source,
+      resolution,
+      matches,
+      untranslated,
+      report,
+    );
   }
   return {
     matches: strongestMatch(matches),
@@ -240,7 +247,15 @@ async function inspectPlaceSearch(
     ...new Map(suggestions.map((item) => [item.placeId, item])).values(),
   ];
   if (candidates.length > 5) {
-    throw Error('TOO_MANY_CANDIDATES');
+    report({
+      stage: 'place',
+      outcome: 'rejected',
+      reason: 'place_candidate_limit',
+    });
+    throw new TripCommandPlanError(
+      'ambiguous_target',
+      L('map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult'),
+    );
   }
   let regionMatchCount = 0;
   let nameMatchCount = 0;
@@ -249,7 +264,12 @@ async function inspectPlaceSearch(
     signal?.throwIfAborted();
     const place = await requests.details(candidate.placeId, language);
     if (place.id !== candidate.placeId) {
-      throw Error('PLACE_ID_MISMATCH');
+      report({
+        stage: 'place',
+        outcome: 'rejected',
+        reason: 'place_details_identity',
+      });
+      throw invalidPlaceIdentity();
     }
     if (!matchesRegion(place, source, destination)) {
       continue;
@@ -289,6 +309,7 @@ async function matchPlaceTranslations(
   { requests, destination, signal }: TripPlanPlaceResolution,
   matches: PlaceMatches,
   untranslated: ReadonlyMap<string, PlaceDetails>,
+  report: Report,
 ): Promise<void> {
   const language = destination?.languageCode ?? requests.languageCode;
   const preferred = matchingPlaceLanguage(source.name);
@@ -313,7 +334,12 @@ async function matchPlaceTranslations(
         translated.location.lat !== place.location.lat ||
         translated.location.lng !== place.location.lng
       ) {
-        throw Error('PLACE_TRANSLATION_IDENTITY_MISMATCH');
+        report({
+          stage: 'place',
+          outcome: 'rejected',
+          reason: 'place_translation_identity',
+        });
+        throw invalidPlaceIdentity();
       }
       const match = matchPlaceName(
         [translated.name],
@@ -358,6 +384,13 @@ function matchesRegion(
         normalizeAdministrativeRegionLabel(label, destination.kind) ===
         normalizeAdministrativeRegionLabel(source.locality!, destination.kind),
     ) === true
+  );
+}
+
+function invalidPlaceIdentity() {
+  return new TripCommandPlanError(
+    'lookup_invalid_response',
+    L('errors:places.error.venueDetailResponseFormatIncorrect'),
   );
 }
 

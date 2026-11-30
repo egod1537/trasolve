@@ -68,11 +68,26 @@ export function TripPlanAction({
   const choice = preparation?.choice;
   const prepared = unconfirmed ? null : preparation?.prepared;
   const parseError = !parsed.success
-    ? L(
-        'map:tripCommandPlanExecutor.prepareTripCommandPlan.message.travelCommandPlanFormatIncorrect',
-      )
+    ? parsed.error.kind === 'unsupported_operation'
+      ? L(
+          'map:tripCommandPlanExecutor.prepareTripCommandPlan.message.containsUnsupportedTravelCommands',
+        )
+      : L(
+          'map:tripCommandPlanExecutor.prepareTripCommandPlan.message.travelCommandPlanFormatIncorrect',
+        )
     : undefined;
   const error = executionError ?? parseError ?? preparation?.error?.message;
+  const failedOperation =
+    parsed.success && preparation?.error?.stepId
+      ? parsed.plan.operations.find(
+          ({ stepId }) => stepId === preparation.error?.stepId,
+        )
+      : undefined;
+  const failedPlace =
+    failedOperation?.op === 'add_place' &&
+    failedOperation.source.kind === 'search'
+      ? failedOperation.source.name
+      : undefined;
   const stale =
     prepared && serializeTripCommandPlanState(trip) !== prepared.baseState;
   const apply = async () => {
@@ -146,9 +161,11 @@ export function TripPlanAction({
       {choice && (
         <fieldset className="trip-ai-place-choices">
           <legend>
-            {L(
-              'map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult',
-            )}
+            {choice.kind === 'destination'
+              ? L('common:action.select')
+              : L(
+                  'map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult',
+                )}
           </legend>
           <p>{choice.name}</p>
           <ul>
@@ -172,12 +189,27 @@ export function TripPlanAction({
       {preparation?.error?.code === 'stale_plan' && (
         <code>{NL('STALE_PLAN')}</code>
       )}
+      {preparation?.error?.code === 'destination_required' && (
+        <code>{NL('DESTINATION_REQUIRED')}</code>
+      )}
+      {preparation?.error?.code === 'destination_ambiguous' && (
+        <code>{NL('DESTINATION_AMBIGUOUS')}</code>
+      )}
+      {preparation?.error?.code === 'destination_not_found' && (
+        <code>{NL('DESTINATION_NOT_FOUND')}</code>
+      )}
+      {preparation?.error?.code === 'intent_conflict' && (
+        <code>{NL('INTENT_CONFLICT')}</code>
+      )}
       {prepared && <TripPlanChanges preview={prepared.preview} />}
       {busy && (
         <p role="status">{L('map:layerPanelHeader.saveLabel.text.saving')}</p>
       )}
       {!unconfirmed && (error || saveError) && (
-        <p role="alert">{saveError ?? error}</p>
+        <div role="alert">
+          <p>{saveError ?? error}</p>
+          {!saveError && failedPlace && <small>{failedPlace}</small>}
+        </div>
       )}
       <div className="trip-plan-actions">
         {!unconfirmed && preparation?.error?.code === 'lookup_unavailable' && (
