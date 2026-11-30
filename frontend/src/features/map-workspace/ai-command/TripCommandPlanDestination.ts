@@ -7,15 +7,16 @@ import type {
   PlaceDetails,
   TripCommandPlan,
 } from '@trasolve/shared';
-import { getPlace, searchPlaces } from '@/shared/api/places';
+import type { TripPlanPlaceRequests } from './TripCommandPlanPlaceRequests';
 import { L } from '@/shared/i18n';
 import {
   TripCommandPlanError,
-  retryableTripPlanLookupError,
+  classifyTripPlanLookupError,
 } from './TripCommandPlanError';
 import { classifyTripDayIntent } from './TripCommandPlanDayCount';
 import {
   isValidItineraryDuration,
+  koreanItineraryDuration,
   readLocalizedItineraryRequest,
 } from './TripCommandPlanItineraryRequest';
 import {
@@ -24,8 +25,14 @@ import {
   addressIncludesDestination,
   type VerifiedDestination,
 } from './TripCommandPlanPlaceMatch';
+import { PlacesResponseError } from '@/shared/api/places';
 
-type RequestedDestination = { destination: string; qualifier?: string };
+export type RequestedDestination = {
+  destination: string;
+  qualifier?: string;
+};
+
+const affirmativePrefix = /^(?:네|예|그럼|좋아요)[,，]?\s+/u;
 type PlaceSuggestion = PlaceAutocompleteResponse['suggestions'][number];
 
 /** Explicit duration syntax only; season adjectives never become invented dates. */
@@ -40,21 +47,60 @@ export function readExplicitTripRequest(
       ? { destination: localized.destination, qualifier: localized.qualifier }
       : undefined;
   }
-  const korean = request.replace(
-    /^(?:현재\s*)?(?:(?:이|빈|새)\s+)?(?:여행|일정|지도)에(?:다가)?\s+/u,
-    '',
-  );
-  const match = /^([^\n,;!?]+?)\s+(?:(\d+)\s*박\s*)?(\d+)\s*일(?:\s|$)/u.exec(
-    korean,
-  );
-  return match &&
-    isValidItineraryDuration(
-      Number(match[3]),
-      match[2] ? Number(match[2]) : undefined,
+  const korean = request
+    .replace(affirmativePrefix, '')
+    .replace(
+      /^(?:현재\s*)?(?:(?:이|빈|새)\s+)?(?:여행|일정|지도)에(?:다가)?\s+/u,
+      '',
+    );
+  const duration = koreanItineraryDuration.exec(korean);
+  if (
+    !duration ||
+    !isValidItineraryDuration(
+      Number(duration[2]),
+      duration[1] ? Number(duration[1]) : undefined,
     )
-    ? { destination: match[1].trim() }
+  ) {
+    return undefined;
+  }
+  const leading = korean.slice(0, duration.index).trim();
+  const trailing = korean.slice(duration.index + duration[0].length);
+  const destination = leading
+    ? /^(?!.*(?:연결|제외하고|입력한|말한|순서대로|그대로))[^\d\n,;!?。]+$/u.test(
+        leading,
+      )
+      ? leading.replace(/(?:에서|\s+여행)$/u, '').trim()
+      : undefined
+    : /^\s*(?:간|짜리|동안)?\s+([^\d\n,;!?。]+?)\s+(?:여행|일정|계획)(?=\s|[을를]|$)/u
+        .exec(trailing)?.[1]
+        ?.replace(/에서$/u, '')
+        .trim();
+  return destination ? { destination } : undefined;
+}
+
+/** Inherit a destination only for an explicit reference to the prior request. */
+export function readFollowUpTripDestination(
+  text: string,
+  previousUserRequest?: string,
+): RequestedDestination | undefined {
+  const request = text.normalize('NFKC').trim();
+  if (
+    readExplicitTripRequest(request) ||
+    !/^(?:네|예|그럼|좋아요)[,，]?\s+(?:(?:직선\s*연결|연결선|이동\s*방식|경로)(?:\s*요청)?(?:은|을)?\s*(?:제외하고|빼고|생략하고)\s+)?(?:(?:앞서\s*)?(?:입력한|말한|정한)\s*)(?:장소(?:의)?\s*)?(?:순서대로|그대로)\s+\d+\s*일\s*(?:여행\s*)?(?:일정|계획)(?:을|를)?\s*(?:다시\s*)?(?:(?:만들어|짜|세워)(?:\s*줘|\s*주세요)|부탁(?:해|합니다))[.!?。]?$/u.test(
+      request,
+    )
+  ) {
+    return undefined;
+  }
+  const current = classifyTripDayIntent(request);
+  const previous = classifyTripDayIntent(previousUserRequest);
+  return current.kind === 'TOTAL_PLAN' &&
+    previous.kind === 'TOTAL_PLAN' &&
+    current.total === previous.total
+    ? readExplicitTripRequest(previousUserRequest)
     : undefined;
 }
+
 export function destinationError(): TripCommandPlanError {
   return new TripCommandPlanError(
     'ambiguous_target',
@@ -63,14 +109,15 @@ export function destinationError(): TripCommandPlanError {
 }
 export async function resolvePlanDestination(
   plan: TripCommandPlan,
+  requests: TripPlanPlaceRequests,
   userRequest?: string,
-  signal?: AbortSignal,
   onDiagnostic?: TripPlanDiagnosticSink,
+  followUpDestination?: RequestedDestination,
 ): Promise<VerifiedDestination | undefined> {
   if (!plan.operations.some((op) => op.op === 'add_place')) {
     return undefined;
   }
-  const explicit = readExplicitTripRequest(userRequest);
+  const explicit = readExplicitTripRequest(userRequest) ?? followUpDestination;
   const newDays = plan.operations.filter((op) => op.op === 'add_day').length;
   if (!explicit) {
     if (newDays && classifyTripDayIntent(userRequest).kind === 'TOTAL_PLAN') {
@@ -87,16 +134,21 @@ export async function resolvePlanDestination(
   // before any lookup. This resolver checks destination identity only.
   let destination: VerifiedDestination;
   try {
-    destination = await lookupDestination(explicit, signal, onDiagnostic);
+    destination = await lookupDestination(explicit, requests, onDiagnostic);
   } catch (cause) {
     if (!(cause instanceof TripCommandPlanError)) {
       reportTripPlanDiagnostic(onDiagnostic, {
         stage: 'destination',
         outcome: 'rejected',
-        reason: 'lookup_request_failed',
+        reason:
+          cause instanceof PlacesResponseError
+            ? cause.stage === 'json'
+              ? 'lookup_response_json'
+              : 'lookup_response_schema'
+            : 'lookup_request_failed',
       });
     }
-    throw retryableTripPlanLookupError(cause) ?? cause;
+    throw classifyTripPlanLookupError(cause) ?? cause;
   }
   for (const [index, op] of plan.operations.entries()) {
     if (op.op !== 'add_place' || op.source.kind !== 'search') {
@@ -120,11 +172,11 @@ export async function resolvePlanDestination(
 }
 async function lookupDestination(
   { destination: query, qualifier }: RequestedDestination,
-  signal?: AbortSignal,
+  requests: TripPlanPlaceRequests,
   onDiagnostic?: TripPlanDiagnosticSink,
 ): Promise<VerifiedDestination> {
   const search = qualifier ? `${query}, ${qualifier}` : query;
-  const response = await searchPlaces(search, { signal });
+  const response = await requests.search(search);
   const { candidate, enclosing, candidateCount } = selectDestinationCandidate(
     response.suggestions,
     query,
@@ -136,8 +188,8 @@ async function lookupDestination(
       ? 'ja'
       : 'en';
   const [city, enclosingRegion] = await Promise.all([
-    getPlace(candidate.placeId, { signal, languageCode }),
-    enclosing && getPlace(enclosing.placeId, { signal, languageCode }),
+    requests.details(candidate.placeId, languageCode),
+    enclosing && requests.details(enclosing.placeId, languageCode),
   ]);
   const kind = isLocality(candidate) ? 'city' : 'region';
   // The frozen request text is the authority. Neither a search label nor an ID
@@ -175,7 +227,7 @@ async function lookupDestination(
   const versions = await getDestinationLanguages(
     city,
     languageCode,
-    signal,
+    requests,
     onDiagnostic,
   );
   const verifiedNames = [
@@ -265,14 +317,14 @@ function selectDestinationCandidate(
 async function getDestinationLanguages(
   place: PlaceDetails,
   language: VerifiedDestination['languageCode'],
-  signal?: AbortSignal,
+  requests: TripPlanPlaceRequests,
   onDiagnostic?: TripPlanDiagnosticSink,
 ): Promise<PlaceDetails[]> {
   const versions = await Promise.all(
     (['en', 'ja'] as const).map((languageCode) =>
       language === languageCode
         ? place
-        : getPlace(place.id, { signal, languageCode }),
+        : requests.details(place.id, languageCode),
     ),
   );
   const verified = versions.every(
@@ -344,21 +396,4 @@ function isInVerifiedRegion(
     name.length > 0 &&
     Boolean(hasRegion(region) && hasRegion(city))
   );
-}
-
-/** Context stored by the UI, not a field returned by the model. */
-export function readRequestUserText(
-  context: string | undefined,
-): string | undefined {
-  try {
-    const value: unknown = JSON.parse(context ?? 'null');
-    return value &&
-      typeof value === 'object' &&
-      'userRequest' in value &&
-      typeof value.userRequest === 'string'
-      ? value.userRequest
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }

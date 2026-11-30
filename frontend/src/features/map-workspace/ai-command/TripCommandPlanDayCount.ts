@@ -8,6 +8,7 @@ import { L } from '@/shared/i18n';
 import { readDayAdditions } from './TripCommandPlanDayAddition';
 import {
   isValidItineraryDuration,
+  koreanItineraryDuration,
   readLocalizedItineraryRequest,
 } from './TripCommandPlanItineraryRequest';
 import { TripCommandPlanError } from './TripCommandPlanError';
@@ -37,8 +38,7 @@ export function classifyTripDayIntent(request: string | undefined): DayIntent {
   const context = add
     ? `${text.slice(0, add.offset)} ${text.slice(add.offset + add.phrase.length)}`
     : text;
-  const duration =
-    /(?:(\d+)\s*박\s*)?(\d+)\s*일(?!차)(?:\s|여행|일정|계획|$)/u.exec(context);
+  const duration = koreanItineraryDuration.exec(context);
   const localized = readLocalizedItineraryRequest(text);
   const total = localized?.days ?? (duration ? Number(duration[2]) : undefined);
   const nights =
@@ -48,7 +48,7 @@ export function classifyTripDayIntent(request: string | undefined): DayIntent {
   const generation =
     !!localized ||
     /계획해\s*(?:줘|주세요)/u.test(text) ||
-    /(?:계획|일정|여행|코스)\s*(?:을|를)?\s*(?:만들|짜|세워|작성|생성|추천|계획)/u.test(
+    /(?:계획|일정|여행|코스)\s*(?:을|를)?\s*(?:다시\s*)?(?:만들|짜|세워|작성|생성|추천|계획|부탁)/u.test(
       text,
     );
   if (
@@ -120,7 +120,7 @@ export function validateRequestedTripDayTotal(
     stage: 'plan',
     outcome: 'rejected',
     reason:
-      existing === expected && additions > 0
+      intent.kind === 'TOTAL_PLAN' && existing === expected && additions > 0
         ? 'duplicate_days'
         : 'day_total_mismatch',
     existingDays: existing,

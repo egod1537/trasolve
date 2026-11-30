@@ -21,7 +21,10 @@ type Props = {
   open: boolean;
   singleSession?: boolean;
   persistenceKey?: string;
-  getRequestPreamble?: (userRequest: string) => Promise<ChatRequestPreamble>;
+  getRequestPreamble?: (
+    userRequest: string,
+    previousUserRequest?: string,
+  ) => Promise<ChatRequestPreamble>;
   renderAssistantActions?: RenderChatAssistantActions;
   notice?: ReactNode;
   onOpenChange: (open: boolean) => void;

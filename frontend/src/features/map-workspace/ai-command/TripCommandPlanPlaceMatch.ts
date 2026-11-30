@@ -92,16 +92,9 @@ export function matchPlaceName(
   destination?: VerifiedDestination,
 ): PlaceNameMatch | undefined {
   const geographicWords = placeAddressWords(place, destination?.aliases);
-  const labels = names.map(normalizePlaceLabel);
-  const query = normalizePlaceLabel(source.query);
-  const requestedName = source.name && normalizePlaceLabel(source.name);
-  if (!requestedName) {
-    return labels.some((label) =>
-      includesOnlyAddressQualifier(query, label, geographicWords),
-    )
-      ? 'qualified'
-      : undefined;
-  }
+  const labels = names.map(normalizePlaceText);
+  const query = normalizePlaceText(source.query);
+  const requestedName = normalizePlaceText(source.name);
   const exact = labels.some((label) =>
     includesOnlyAddressQualifier(requestedName, label, geographicWords),
   );
@@ -114,15 +107,19 @@ export function matchPlaceName(
     return 'qualified';
   }
   // A house number in the search must be supported by the candidate address.
-  if (!qualified && query.split(' ').some((word) => /^\d+$/u.test(word))) {
+  const hasStreetNumber = query.split(' ').some((word) => /^\d+$/u.test(word));
+  if (!qualified && hasStreetNumber) {
     return undefined;
   }
   if (exact) {
     return 'exact';
   }
-  const alias = normalizePlaceText(source.name ?? '');
+  const alias = requestedName;
   if (
     qualified &&
+    hasStreetNumber &&
+    !!place.countryCode &&
+    !!(destination || source.locality) &&
     alias.includes(' ') &&
     names.some((name) => normalizePlaceText(name).endsWith(` ${alias}`))
   ) {
@@ -140,14 +137,24 @@ function includesOnlyAddressQualifier(
     return false;
   }
   const words = requested.split(' ');
-  for (const word of label.split(' ')) {
-    const index = words.indexOf(word);
+  const remaining = [...words];
+  const tokensMatched = label.split(' ').every((word) => {
+    const index = remaining.indexOf(word);
     if (index < 0) {
       return false;
     }
-    words.splice(index, 1);
+    remaining.splice(index, 1);
+    return true;
+  });
+  if (tokensMatched && remaining.every((word) => geographicWords.has(word))) {
+    return true;
   }
-  return words.every((word) => geographicWords.has(word));
+  // Compare the full Hangul name when Google varies only word spacing.
+  const nameWords = words.filter((word) => !geographicWords.has(word));
+  return (
+    /^[\p{Script=Hangul} ]+$/u.test(label) &&
+    nameWords.join('') === label.replaceAll(' ', '')
+  );
 }
 
 export function matchesPlaceLocality(

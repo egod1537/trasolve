@@ -1,5 +1,3 @@
-import type { TripPlanDiagnosticSink } from './TripCommandPlanDiagnostics';
-import type { VerifiedDestination } from './TripCommandPlanPlaceMatch';
 import type {
   TripCommandPlanOperation,
   TripCommandPlanStepId,
@@ -24,7 +22,10 @@ import {
   type PlaceInput,
 } from '@/features/map-workspace/command/tripCommands';
 import { TripCommandPlanError } from '@/features/map-workspace/ai-command/TripCommandPlanError';
-import { lookupTripCommandPlanPlace } from '@/features/map-workspace/ai-command/TripCommandPlanPlaceLookup';
+import {
+  lookupTripCommandPlanPlace,
+  type TripPlanPlaceResolution,
+} from '@/features/map-workspace/ai-command/TripCommandPlanPlaceLookup';
 import {
   requireWorkingDay,
   requireWorkingPlace,
@@ -48,9 +49,7 @@ export type AdaptedTripCommandPlanOperation = {
 export async function adaptTripCommandPlanOperation(
   operation: TripCommandPlanOperation,
   context: TripCommandPlanResolutionContext,
-  signal?: AbortSignal,
-  destination?: VerifiedDestination,
-  onDiagnostic?: TripPlanDiagnosticSink,
+  placeResolution: TripPlanPlaceResolution,
 ): Promise<AdaptedTripCommandPlanOperation> {
   switch (operation.op) {
     case 'rename_trip':
@@ -97,9 +96,7 @@ export async function adaptTripCommandPlanOperation(
       const details = await lookupTripCommandPlanPlace(
         operation.source,
         operation.stepId,
-        signal,
-        destination,
-        onDiagnostic,
+        placeResolution,
       );
       const input: PlaceInput = {
         ...createTripPlaceFromGooglePlace(details),

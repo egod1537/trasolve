@@ -6,6 +6,10 @@ import {
 import { TripCommandPlanError } from '@/features/map-workspace/ai-command/TripCommandPlanError';
 import { createTripCommandPlanFingerprint } from '@/features/map-workspace/ai-command/TripCommandPlanFingerprint';
 import { L } from '@/shared/i18n';
+import {
+  reportTripPlanDiagnostic,
+  type TripPlanDiagnosticSink,
+} from './TripCommandPlanDiagnostics';
 
 /**
  * Deterministic preview of what a prepared plan would change, computed from
@@ -33,8 +37,14 @@ export const supportedOperations = new Set([
 export async function validateBase(
   plan: TripCommandPlan,
   trip: Trip,
+  onDiagnostic?: TripPlanDiagnosticSink,
 ): Promise<void> {
   if (plan.base.tripId !== trip.id) {
+    reportTripPlanDiagnostic(onDiagnostic, {
+      stage: 'plan',
+      outcome: 'rejected',
+      reason: 'base_trip_mismatch',
+    });
     throw new TripCommandPlanError(
       'stale_plan',
       L('map:tripCommandPlanExecutor.error.travelOrderPlansDoNotCurrently'),
@@ -43,6 +53,11 @@ export async function validateBase(
   if (
     plan.base.fingerprint !== (await createTripCommandPlanFingerprint(trip))
   ) {
+    reportTripPlanDiagnostic(onDiagnostic, {
+      stage: 'plan',
+      outcome: 'rejected',
+      reason: 'base_fingerprint_mismatch',
+    });
     throw new TripCommandPlanError(
       'stale_plan',
       L('map:tripCommandPlanExecutor.error.tripHasChangedSinceCommandPlans'),

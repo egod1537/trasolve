@@ -17,7 +17,10 @@ export type ChatRequestPreamble = {
 export type ChatSessionOptions = {
   open: boolean;
   persistenceKey?: string;
-  getRequestPreamble?: (userRequest: string) => Promise<ChatRequestPreamble>;
+  getRequestPreamble?: (
+    userRequest: string,
+    previousUserRequest?: string,
+  ) => Promise<ChatRequestPreamble>;
   model?: string;
   onGeneratingChange?: (generating: boolean) => void;
   onUnreadPreviewsChange?: (previews: MapAiUnreadPreview[]) => void;

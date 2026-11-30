@@ -29,9 +29,10 @@ export async function sendChatSubmission(
     }
   }
   log('SEND_CHAT_STARTED', { messageCount: messages.length });
+  const userMessages = messages.filter((message) => message.role === 'user');
   const preamble = await options.getRequestPreamble?.(
-    [...messages].reverse().find((message) => message.role === 'user')
-      ?.content ?? '',
+    userMessages.at(-1)?.content ?? '',
+    userMessages.at(-2)?.content,
   );
   const systemMessages = preamble?.systemMessages ?? [];
   const conversationSlots = CHAT_LIMITS.messages - systemMessages.length;

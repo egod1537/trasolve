@@ -24,6 +24,11 @@ const placeOptions = {
 export const placeAutocompleteRequestSchema = z.strictObject({
   input: z.string().trim().min(2).max(1024),
   ...placeOptions,
+  includedRegionCodes: z
+    .array(googleMapsRegionCodeSchema)
+    .min(1)
+    .max(15)
+    .optional(),
   locationBias: z
     .strictObject({
       lat: z.number().min(-90).max(90),

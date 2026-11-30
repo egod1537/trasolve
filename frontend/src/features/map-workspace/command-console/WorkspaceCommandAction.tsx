@@ -89,7 +89,11 @@ export function WorkspaceCommandAction({
       >
         {verification ? L('common:action.refresh') : L('common:action.apply')}
       </button>
-      <button type="button" disabled={busy || !!verification} onClick={onCancel}>
+      <button
+        type="button"
+        disabled={busy || !!verification}
+        onClick={onCancel}
+      >
         {L('common:action.cancel')}
       </button>
     </div>

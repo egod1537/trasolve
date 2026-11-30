@@ -83,7 +83,7 @@ export const tripCommandPlanAddPlaceSourceSchema = z.discriminatedUnion(
     z.strictObject({
       kind: z.literal('search'),
       query: placeAutocompleteRequestSchema.shape.input,
-      name: z.string().trim().min(1).max(256).optional(),
+      name: z.string().trim().min(1).max(256),
       countryCode: z
         .string()
         .regex(/^[A-Z]{2}$/)
@@ -213,8 +213,12 @@ export const tripCommandPlanValidationErrorCodeSchema = z.enum([
   'unresolved_target',
   'ambiguous_target',
   'lookup_unavailable',
+  'lookup_invalid_response',
+  'lookup_failed',
+  'place_lookup_limit',
   'stale_plan',
   'unsafe_operation',
+  'internal_error',
 ]);
 
 export const tripCommandPlanValidationErrorSchema = z.strictObject({

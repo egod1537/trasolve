@@ -8,18 +8,20 @@ import {
 import { useCommandRuntime } from '../command-console/CommandProvider';
 import { WorkspaceCommandAction } from '../command-console/WorkspaceCommandAction';
 import { useTripData } from '@/features/map-workspace/hooks/useTrip';
-import { useState, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import { chatMessageSchema } from '@trasolve/shared';
 import { MapAiRegion, type ChatRequestPreamble } from '@/features/ai-chat';
 import {
   useTripState,
   useTripEditController,
   useTripMode,
+  useTripSnapshotReader,
 } from '../hooks/useTrip';
 import { useL } from '@/shared/i18n';
 import { createTripCommandPlanContext } from '../ai-command/TripCommandPlanContext';
 import { createTripCommandPlanSystemMessages } from '../ai-command/TripCommandPlanContextParts';
 import { parseTripCommandPlanText } from '../ai-command/TripCommandPlanParser';
+import { readFollowUpTripDestination } from '../ai-command/TripCommandPlanDestination';
 
 type Props = {
   mobileScreen?: boolean;
@@ -41,18 +43,29 @@ export function TripAiRegion(props: Props) {
 
 function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
   const trip = useTripData();
+  const readTrip = useTripSnapshotReader();
   const runtime = useCommandRuntime();
   const L = useL();
+  const currentRequest = useRef<string>(undefined);
+  const [requestId, setRequestId] = useState<string>();
+  const placeRequestIsCurrent = useCallback(
+    (id: string) => id === requestId && id === currentRequest.current,
+    [requestId],
+  );
   const getRequestPreamble = async (
     userRequest: string,
+    previousUserRequest?: string,
   ): Promise<ChatRequestPreamble> => {
     // Freeze the selection at send time, before any await, and return it with
     // the system message. It is stored on that request's answer, so the Plan in
     // the answer is only ever prepared against the selection the model saw.
+    const id = crypto.randomUUID();
+    currentRequest.current = id;
+    setRequestId(id);
     const selection = [...selectedPlaceIds];
-    const contents = createTripCommandPlanSystemMessages(
-      await createTripCommandPlanContext(trip, selection),
-    );
+    const snapshot = readTrip();
+    const planContext = await createTripCommandPlanContext(snapshot, selection);
+    const contents = createTripCommandPlanSystemMessages(planContext);
     contents?.push(...commandAiInstructions(runtime.available));
     const messages = (contents ?? []).map((content) =>
       chatMessageSchema.safeParse({ role: 'system', content }),
@@ -66,11 +79,19 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
         message.success ? [message.data] : [],
       ),
       context: JSON.stringify({
-        requestId: crypto.randomUUID(),
+        requestId: id,
+        planBase: {
+          tripId: planContext.trip.tripId,
+          fingerprint: planContext.trip.fingerprint,
+        },
         userRequest,
+        followUpDestination: readFollowUpTripDestination(
+          userRequest,
+          previousUserRequest,
+        ),
         version: 1,
         selectedPlaceIds: selection,
-        commandTrip: commandFingerprint(trip),
+        commandTrip: commandFingerprint(snapshot),
       }),
       tools: ['propose_trip_command_plan'],
     };
@@ -82,7 +103,14 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
       persistenceKey={`trasolve.trip-chat.v1:${trip.userId}:${trip.id}`}
       getRequestPreamble={getRequestPreamble}
       notice={<TripRecoveryNotice />}
-      renderAssistantActions={renderTripAssistantActions}
+      renderAssistantActions={(content, context, messageId) =>
+        renderTripAssistantActions(
+          content,
+          context,
+          messageId,
+          placeRequestIsCurrent,
+        )
+      }
     />
   );
 }
@@ -92,6 +120,7 @@ function renderTripAssistantActions(
   content: string,
   context: string | undefined,
   messageId: string,
+  placeRequestIsCurrent: (requestId: string) => boolean,
 ) {
   const command = readCommandProposal(content);
   const parsed = parseTripCommandPlanText(content);
@@ -102,6 +131,7 @@ function renderTripAssistantActions(
         content={content}
         requestContext={context}
         messageId={messageId}
+        placeRequestIsCurrent={placeRequestIsCurrent}
       />
     );
   }
@@ -113,21 +143,18 @@ function TripAssistantAction({
   content,
   requestContext,
   messageId,
+  placeRequestIsCurrent,
 }: {
   command: ReturnType<typeof readCommandProposal>;
   content: string;
   requestContext: string | undefined;
   messageId: string;
+  placeRequestIsCurrent: (requestId: string) => boolean;
 }) {
   const trip = useTripData();
   const L = useL();
   const { disposition, restoring, finish, recordRecoveryReceipt } =
-    useTripAssistantDisposition(
-      trip,
-      messageId,
-      content,
-      requestContext,
-    );
+    useTripAssistantDisposition(trip, messageId, content, requestContext);
   if (restoring) {
     return <p role="status">{L('common:routes.loadingLabel.pageLoading')}</p>;
   }
@@ -154,6 +181,7 @@ function TripAssistantAction({
       content={content}
       requestContext={requestContext}
       recordRecoveryReceipt={recordRecoveryReceipt}
+      placeRequestIsCurrent={placeRequestIsCurrent}
       {...actions}
     />
   );

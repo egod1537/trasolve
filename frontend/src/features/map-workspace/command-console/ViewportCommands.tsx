@@ -131,10 +131,7 @@ export function ViewportCommands({
         />
       )}
       {importDay && (
-        <ImportDialog
-          target={importDay}
-          onClose={() => setImportDay(null)}
-        />
+        <ImportDialog target={importDay} onClose={() => setImportDay(null)} />
       )}
     </>
   );

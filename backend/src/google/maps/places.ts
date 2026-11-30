@@ -60,6 +60,9 @@ export class Places {
         regionCode: input.regionCode ?? GOOGLE_MAPS_REGION_CODE,
         sessionToken: input.sessionToken,
         includeQueryPredictions: false,
+        includedRegionCodes: input.includedRegionCodes?.map((code) =>
+          code === 'GB' ? 'uk' : code.toLowerCase(),
+        ),
         locationBias: input.locationBias
           ? {
               circle: {
@@ -112,12 +115,22 @@ export class Places {
       },
     );
     const place = this.validateResponse(Places.detailsSchema, raw);
+    if (place.id !== input.placeId) {
+      throw this.invalidResponse();
+    }
+    const currentHours = placeOpeningScheduleSchema.safeParse(
+      place.currentOpeningHours,
+    ).data;
+    const regularHours = placeOpeningScheduleSchema.safeParse(
+      place.regularOpeningHours,
+    ).data;
     return this.validateResponse(placeDetailsSchema, {
       id: place.id,
       name: place.displayName?.text ?? place.formattedAddress ?? input.placeId,
       address: place.formattedAddress,
-      countryCode: place.addressComponents?.find((c) =>
-        c.types.includes('country'),
+      countryCode: place.addressComponents?.find(
+        (c) =>
+          c.types.includes('country') && /^[A-Z]{2}$/.test(c.shortText ?? ''),
       )?.shortText,
       regions: place.addressComponents?.flatMap((c) => {
         const kind =
@@ -128,18 +141,10 @@ export class Places {
               : c.types.includes('country')
                 ? 'country'
                 : null;
-        return kind
-          ? [
-              {
-                kind,
-                names: [
-                  ...new Set(
-                    [c.longText, c.shortText].filter((v): v is string => !!v),
-                  ),
-                ],
-              },
-            ]
-          : [];
+        const names = [
+          ...new Set([c.longText, c.shortText].filter((v): v is string => !!v)),
+        ];
+        return kind && names.length ? [{ kind, names }] : [];
       }),
       location: {
         lat: place.location.latitude,
@@ -152,13 +157,13 @@ export class Places {
       googleMapsUrl: place.googleMapsUri,
       category: place.primaryTypeDisplayName?.text ?? place.primaryType,
       openingHours:
-        place.currentOpeningHours || place.regularOpeningHours
+        currentHours || regularHours
           ? {
               fetchedAt: new Date().toISOString(),
               timeZone: place.timeZone?.id,
               utcOffsetMinutes: place.utcOffsetMinutes,
-              current: place.currentOpeningHours,
-              regular: place.regularOpeningHours,
+              current: currentHours,
+              regular: regularHours,
             }
           : undefined,
     });
@@ -248,9 +253,9 @@ export class Places {
     addressComponents: z
       .array(
         z.object({
-          longText: z.string().min(1),
+          longText: z.string().min(1).optional(),
           shortText: z.string().optional(),
-          types: z.array(z.string()),
+          types: z.array(z.string()).default([]),
         }),
       )
       .optional(),
@@ -266,8 +271,9 @@ export class Places {
     googleMapsUri: z.string().url().optional(),
     primaryType: z.string().min(1).optional(),
     primaryTypeDisplayName: z.object({ text: z.string().min(1) }).optional(),
-    currentOpeningHours: placeOpeningScheduleSchema.optional(),
-    regularOpeningHours: placeOpeningScheduleSchema.optional(),
+    // A partial schedule is unknown; it must never become a closed interval.
+    currentOpeningHours: z.unknown().optional(),
+    regularOpeningHours: z.unknown().optional(),
     timeZone: z.object({ id: z.string().min(1).max(100) }).optional(),
     utcOffsetMinutes: z.number().int().min(-840).max(840).optional(),
   });
@@ -325,7 +331,18 @@ export class Places {
           'Google 장소 조회에 실패했습니다.',
         );
       }
-      return await response.json();
+      try {
+        return await response.json();
+      } catch (cause) {
+        if (!(cause instanceof SyntaxError)) {
+          throw cause;
+        }
+        throw new ApiError(
+          502,
+          'PLACES_INVALID_JSON',
+          'Google 장소 응답 형식이 올바르지 않습니다.',
+        );
+      }
     } catch (cause) {
       if (cause instanceof ApiError) {
         throw cause;
@@ -400,6 +417,14 @@ export class Places {
     }
   }
 
+  private invalidResponse() {
+    return new ApiError(
+      502,
+      'PLACES_UNAVAILABLE',
+      'Google 장소 응답 형식이 올바르지 않습니다.',
+    );
+  }
+
   private invalidRequest() {
     return new ApiError(
       400,
@@ -459,11 +484,7 @@ export class Places {
   private validateResponse<T>(schema: z.ZodType<T>, value: unknown): T {
     const parsed = schema.safeParse(value);
     if (!parsed.success) {
-      throw new ApiError(
-        502,
-        'PLACES_UNAVAILABLE',
-        'Google 장소 응답 형식이 올바르지 않습니다.',
-      );
+      throw this.invalidResponse();
     }
     return parsed.data;
   }

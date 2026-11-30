@@ -1,6 +1,9 @@
 import { TRIP_MAX_DAYS } from '@trasolve/shared';
 import { englishCount, japaneseCount } from './TripCommandPlanDayAddition';
 
+export const koreanItineraryDuration =
+  /(?:(\d+)\s*박\s*)?(\d+)\s*일(?!차)(?=\s|간|짜리|동안|여행|일정|계획|$)/u;
+
 type ItineraryRequest = {
   days: number;
   nights?: number;

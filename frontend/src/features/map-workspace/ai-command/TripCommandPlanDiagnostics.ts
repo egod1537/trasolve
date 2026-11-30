@@ -8,22 +8,29 @@ const reasons = [
   'destination_address',
   'plan_destination_conflict',
   'place_autocomplete_empty',
+  'place_search_candidates',
   'place_candidate_limit',
   'place_details_identity',
   'place_region',
   'place_translation_identity',
   'place_matches',
+  'place_lookup_limit',
   'lookup_request_failed',
+  'lookup_response_json',
+  'lookup_response_schema',
   'duplicate_days',
   'day_total_mismatch',
   'preview_ready',
+  'base_trip_mismatch',
+  'base_fingerprint_mismatch',
   'prepare_error',
 ] as const;
 export type TripPlanDiagnostic = Readonly<{
   stage: 'plan' | 'destination' | 'place';
-  outcome: 'rejected' | 'resolved';
+  outcome: 'rejected' | 'resolved' | 'pending';
   reason: (typeof reasons)[number];
   operationOrdinal?: number;
+  searchAttempt?: 1 | 2;
   autocompleteCount?: number;
   candidateCount?: number;
   regionMatchCount?: number;
@@ -51,7 +58,7 @@ export function reportTripPlanDiagnostic(
   if (
     !sink ||
     !['plan', 'destination', 'place'].includes(event.stage) ||
-    !['rejected', 'resolved'].includes(event.outcome) ||
+    !['rejected', 'resolved', 'pending'].includes(event.outcome) ||
     !reasons.includes(event.reason)
   ) {
     return;
@@ -63,6 +70,7 @@ export function reportTripPlanDiagnostic(
   };
   for (const key of [
     'operationOrdinal',
+    'searchAttempt',
     'autocompleteCount',
     'candidateCount',
     'regionMatchCount',

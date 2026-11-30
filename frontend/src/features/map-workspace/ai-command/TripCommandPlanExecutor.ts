@@ -2,7 +2,15 @@ import {
   reportTripPlanDiagnostic,
   type TripPlanDiagnosticSink,
 } from './TripCommandPlanDiagnostics';
-import { resolvePlanDestination } from './TripCommandPlanDestination';
+import {
+  createTripPlanPlaceRequests,
+  type TripPlanPlaceRequests,
+} from './TripCommandPlanPlaceRequests';
+import type { TripPlanPlaceResolution } from './TripCommandPlanPlaceLookup';
+import {
+  resolvePlanDestination,
+  type RequestedDestination,
+} from './TripCommandPlanDestination';
 import { validateRequestedTripDayTotal } from './TripCommandPlanDayCount';
 import {
   reconcileDayRouteSegments,
@@ -84,9 +92,12 @@ export type ExecutePreparedTripCommandPlanResult =
 
 export type PrepareTripCommandPlanOptions = {
   userRequest?: string;
+  followUpDestination?: RequestedDestination;
   selectedPlaceIds?: readonly string[];
   signal?: AbortSignal;
   onDiagnostic?: TripPlanDiagnosticSink;
+  choosePlace?: TripPlanPlaceResolution['choosePlace'];
+  placeRequests?: TripPlanPlaceRequests;
 };
 
 export async function prepareTripCommandPlan(
@@ -124,7 +135,7 @@ export async function prepareTripCommandPlan(
   try {
     options.signal?.throwIfAborted();
     const initialTrip = tripSchema.parse(structuredClone(currentTrip));
-    await validateBase(plan, initialTrip);
+    await validateBase(plan, initialTrip, options.onDiagnostic);
     options.signal?.throwIfAborted();
     const selectedPlaceIds = validateSelection(
       options.selectedPlaceIds ?? [],
@@ -136,11 +147,14 @@ export async function prepareTripCommandPlan(
       options.userRequest,
       options.onDiagnostic,
     );
+    const placeRequests =
+      options.placeRequests ?? createTripPlanPlaceRequests(options.signal);
     const destination = await resolvePlanDestination(
       plan,
+      placeRequests,
       options.userRequest,
-      options.signal,
       options.onDiagnostic,
+      options.followUpDestination,
     );
     const stepIndexes = createStepIndexes(plan);
     const stepResultKinds = new Map<
@@ -171,17 +185,17 @@ export async function prepareTripCommandPlan(
         stepIndex,
         stepId: operation.stepId,
       };
-      const adapted = await adaptTripCommandPlanOperation(
-        operation,
-        context,
-        options.signal,
+      const adapted = await adaptTripCommandPlanOperation(operation, context, {
+        requests: placeRequests,
+        signal: options.signal,
         destination,
-        (event) =>
+        choosePlace: options.choosePlace,
+        onDiagnostic: (event) =>
           reportTripPlanDiagnostic(options.onDiagnostic, {
             ...event,
             operationOrdinal: stepIndex + 1,
           }),
-      );
+      });
       options.signal?.throwIfAborted();
       for (const command of adapted.commands) {
         workingTrip = applyCommandForPreflight(workingTrip, command);
@@ -221,10 +235,15 @@ export async function prepareTripCommandPlan(
       }),
     };
   } catch (cause) {
-    return {
-      success: false,
-      error: normalizeTripCommandPlanError(cause),
-    };
+    const error = normalizeTripCommandPlanError(cause);
+    if (error.code === 'internal_error' && !options.signal?.aborted) {
+      reportTripPlanDiagnostic(options.onDiagnostic, {
+        stage: 'plan',
+        outcome: 'rejected',
+        reason: 'prepare_error',
+      });
+    }
+    return { success: false, error };
   }
 }
 
