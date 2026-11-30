@@ -104,10 +104,7 @@ export function resolveGroundedDestination(
   if (
     !source ||
     expresslyExcludes(latest, city) ||
-    !mentionsEvidence(source, city) ||
-    (legacy &&
-      !mentionsEvidence(legacy.destination, city) &&
-      !mentionsEvidence(city, legacy.destination))
+    !mentionsEvidence(source, city)
   ) {
     throw intentConflict();
   }
@@ -117,9 +114,6 @@ export function resolveGroundedDestination(
     : mentionedCountries(source, city);
   if (
     countries.length > 1 ||
-    (country &&
-      !mentionsEvidence(latest, country) &&
-      !mentionsEvidence(source, country)) ||
     (country &&
       countries.length === 1 &&
       !isCountryLabel(countries[0], country))

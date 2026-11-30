@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   chatResponseSchema,
+  readChatAssistantDocument,
   type ChatRequest,
   type ChatResponse,
   type ChatStreamEvent,
@@ -34,7 +35,12 @@ export async function runChatStream(
   const answer = knowledge
     ? addDestinationSources(result, knowledge.items)
     : result;
-  if (request.generateFollowUps === false) {
+  if (
+    request.generateFollowUps === false ||
+    answer.toolCall ||
+    (request.tools?.includes('propose_trip_command_plan') &&
+      readChatAssistantDocument(answer.message.content, true).kind !== 'text')
+  ) {
     return answer;
   }
   const followUps = await generateFollowUps(

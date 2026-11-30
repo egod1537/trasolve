@@ -8,8 +8,17 @@ import {
 import { useCommandRuntime } from '../command-console/CommandProvider';
 import { WorkspaceCommandAction } from '../command-console/WorkspaceCommandAction';
 import { useTripData } from '@/features/map-workspace/hooks/useTrip';
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
-import { chatMessageSchema } from '@trasolve/shared';
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  chatMessageSchema,
+  type ChatAssistantDocument,
+} from '@trasolve/shared';
 import { MapAiRegion, type ChatRequestPreamble } from '@/features/ai-chat';
 import {
   useTripState,
@@ -104,54 +113,40 @@ function EditableTripAiRegion({ selectedPlaceIds = [], ...props }: Props) {
       persistenceKey={`trasolve.trip-chat.v1:${trip.userId}:${trip.id}`}
       getRequestPreamble={getRequestPreamble}
       notice={<TripRecoveryNotice />}
-      renderAssistantActions={(content, context, messageId) =>
-        renderTripAssistantActions(
-          content,
-          context,
-          messageId,
-          placeRequestIsCurrent,
-        )
-      }
+      renderAssistantActions={(
+        content,
+        requestContext,
+        messageId,
+        document,
+      ) => (
+        <TripAssistantAction
+          content={content}
+          document={document}
+          requestContext={requestContext}
+          messageId={messageId}
+          placeRequestIsCurrent={placeRequestIsCurrent}
+        />
+      )}
     />
   );
 }
 
-/** Only recognized structured responses replace the ordinary chat body. */
-function renderTripAssistantActions(
-  content: string,
-  context: string | undefined,
-  messageId: string,
-  placeRequestIsCurrent: (requestId: string) => boolean,
-) {
-  const command = readCommandProposal(content);
-  const parsed = parseTripCommandPlanText(content);
-  if (command || parsed.success || parsed.error.kind !== 'json_parse') {
-    return (
-      <TripAssistantAction
-        command={command}
-        content={content}
-        requestContext={context}
-        messageId={messageId}
-        placeRequestIsCurrent={placeRequestIsCurrent}
-      />
-    );
-  }
-  return null;
-}
-
 function TripAssistantAction({
-  command,
   content,
+  document,
   requestContext,
   messageId,
   placeRequestIsCurrent,
 }: {
-  command: ReturnType<typeof readCommandProposal>;
   content: string;
+  document: Exclude<ChatAssistantDocument, { kind: 'text' }>;
   requestContext: string | undefined;
   messageId: string;
   placeRequestIsCurrent: (requestId: string) => boolean;
 }) {
+  const proposal = document.kind === 'proposal' ? document.json : '';
+  const command = useMemo(() => readCommandProposal(proposal), [proposal]);
+  const parsed = useMemo(() => parseTripCommandPlanText(proposal), [proposal]);
   const trip = useTripData();
   const L = useL();
   const { disposition, restoring, finish, recordRecoveryReceipt } =
@@ -179,7 +174,7 @@ function TripAssistantAction({
     />
   ) : (
     <TripPlanAction
-      content={content}
+      parsed={parsed}
       requestContext={requestContext}
       recordRecoveryReceipt={recordRecoveryReceipt}
       placeRequestIsCurrent={placeRequestIsCurrent}

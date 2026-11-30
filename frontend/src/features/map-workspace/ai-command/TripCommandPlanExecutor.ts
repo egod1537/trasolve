@@ -153,7 +153,6 @@ export async function prepareTripCommandPlan(
       initialTrip,
       options.userRequest,
       options.onDiagnostic,
-      options.previousUserRequest,
     );
     const placeRequests =
       options.placeRequests ?? createTripPlanPlaceRequests(options.signal);

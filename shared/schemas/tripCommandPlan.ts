@@ -194,7 +194,7 @@ export const tripCommandPlanOperationSchema = z.discriminatedUnion('op', [
 const itineraryIntentSchema = z.strictObject({
   kind: z.enum(['itinerary', 'extend']),
   days: z.number().int().min(1).max(TRIP_MAX_DAYS),
-  duration: z.string().trim().min(1).max(48),
+  duration: z.string().trim().min(1).max(48).optional(),
   destination: z
     .strictObject({
       city: z.string().trim().min(1).max(100),

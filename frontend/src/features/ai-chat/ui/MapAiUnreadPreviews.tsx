@@ -1,4 +1,7 @@
-import { tripCommandPlanSchema } from '@trasolve/shared';
+import {
+  readChatAssistantDocument,
+  tripCommandPlanSchema,
+} from '@trasolve/shared';
 import {
   useEffect,
   useRef,
@@ -19,26 +22,32 @@ type PreviewStyle = CSSProperties & {
 };
 
 function toPreviewText(content: string): string {
-  // Summarize only strict Plans. Invalid JSON and ordinary Markdown retain
-  // their existing text treatment; parsing does not authorize Apply.
-  try {
-    const document = content
-      .trim()
-      .replace(/^```json\s*\n?([\s\S]*?)\n?```$/i, '$1');
-    const parsed = tripCommandPlanSchema.safeParse(JSON.parse(document));
-    if (parsed.success) {
-      const dayCount = parsed.data.operations.filter(
-        (operation) => operation.op === 'add_day',
-      ).length;
-      const placeCount = parsed.data.operations.filter(
-        (operation) => operation.op === 'add_place',
-      ).length;
-      return dayCount > 0
-        ? L('trip:tripPickerPopup.text.daysLocations', { dayCount, placeCount })
-        : L('common:featureSection.features.title.travelItinerary');
+  const document = readChatAssistantDocument(content, true);
+  if (document.kind !== 'text') {
+    if (document.kind === 'proposal') {
+      try {
+        const parsed = tripCommandPlanSchema.safeParse(
+          JSON.parse(document.json),
+        );
+        if (parsed.success) {
+          const dayCount = parsed.data.operations.filter(
+            ({ op }) => op === 'add_day',
+          ).length;
+          const placeCount = parsed.data.operations.filter(
+            ({ op }) => op === 'add_place',
+          ).length;
+          if (dayCount) {
+            return L('trip:tripPickerPopup.text.daysLocations', {
+              dayCount,
+              placeCount,
+            });
+          }
+        }
+      } catch {
+        // Malformed proposals use the same safe label as other internal payloads.
+      }
     }
-  } catch {
-    // A conversational answer need not be JSON.
+    return L('common:featureSection.features.title.travelItinerary');
   }
   return content
     .replace(

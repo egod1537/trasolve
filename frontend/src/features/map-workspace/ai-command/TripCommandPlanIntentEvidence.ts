@@ -114,35 +114,31 @@ export function durationEvidenceCount(phrase: string): number | undefined {
   return isValidItineraryDuration(days) ? days : undefined;
 }
 
-export function hasGroundedDuration(
-  intent: Intent,
-  latest: string,
-  previous: string | undefined,
-): boolean {
-  if (durationEvidenceCount(intent.duration) !== intent.days) {
-    return false;
-  }
-  if (mentionsDuration(latest, intent.duration)) {
+export function conflictsWithDuration(intent: Intent, latest: string): boolean {
+  const quotedCount = intent.duration
+    ? durationEvidenceCount(intent.duration)
+    : undefined;
+  if (quotedCount !== undefined && quotedCount !== intent.days) {
     return true;
   }
-  const referred = referredUserRequest(latest, previous, 'duration');
-  return (
-    !!referred &&
-    !hasExplicitDuration(latest) &&
-    mentionsDuration(referred, intent.duration)
-  );
-}
-
-function hasExplicitDuration(text: string): boolean {
-  const source = normalizeEvidence(text);
+  const source = normalizeEvidence(latest);
   const forms = source.matchAll(
     /(?:\d+\s*일(?!차)|하루|이틀|사흘|나흘|닷새|엿새|이레|여드레|아흐레|열흘|(?:[a-z]+|\d+)[ -]days?\b|(?:\d+|[一二三四五六七八九十]+)日(?:間)?)/gu,
   );
-  return Array.from(forms).some(
-    ([form]) =>
-      durationEvidenceCount(form) !== undefined &&
-      mentionsDuration(source, form),
-  );
+  const counts = new Set<number>();
+  for (const { 0: form, index } of forms) {
+    const isCalendarDate =
+      /^\d+\s*[일日]/u.test(form) &&
+      /\d+\s*[월月]\s*$/u.test(source.slice(0, index));
+    if (isCalendarDate) {
+      continue;
+    }
+    const days = durationEvidenceCount(form);
+    if (days !== undefined && mentionsDuration(source, form)) {
+      counts.add(days);
+    }
+  }
+  return counts.size === 1 && !counts.has(intent.days);
 }
 
 export function expresslyExcludes(text: string, label: string): boolean {
