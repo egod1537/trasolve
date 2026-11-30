@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
-import type {
-  Trip,
-  TripCommandPlan,
-  TripCommandPlanValidationError,
+import {
+  placeAutocompleteRequestSchema,
+  type Trip,
+  type TripCommandPlan,
+  type TripCommandPlanValidationError,
 } from '@trasolve/shared';
 import { isDebugMode } from '@/shared/config/debugMode';
 import { L } from '@/shared/i18n';
@@ -106,7 +107,10 @@ export function useTripPlanPreparation(
               if (
                 settled ||
                 !current() ||
-                !offer.candidates.some((candidate) => candidate.id === id)
+                (offer.kind === 'refine'
+                  ? !placeAutocompleteRequestSchema.shape.input.safeParse(id)
+                      .success
+                  : !offer.candidates.some((candidate) => candidate.id === id))
               ) {
                 return;
               }

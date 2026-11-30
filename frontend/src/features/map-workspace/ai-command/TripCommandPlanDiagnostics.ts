@@ -12,7 +12,6 @@ const reasons = [
   'place_candidate_limit',
   'place_details_identity',
   'place_region',
-  'place_translation_identity',
   'place_matches',
   'place_lookup_limit',
   'lookup_request_failed',
@@ -30,10 +29,11 @@ export type TripPlanDiagnostic = Readonly<{
   outcome: 'rejected' | 'resolved' | 'pending';
   reason: (typeof reasons)[number];
   operationOrdinal?: number;
-  searchAttempt?: 1 | 2;
+  searchAttempt?: 1 | 2 | 3;
   autocompleteCount?: number;
   candidateCount?: number;
   regionMatchCount?: number;
+  addressMatchCount?: number;
   nameMatchCount?: number;
   matchCount?: number;
   existingDays?: number;
@@ -74,6 +74,7 @@ export function reportTripPlanDiagnostic(
     'autocompleteCount',
     'candidateCount',
     'regionMatchCount',
+    'addressMatchCount',
     'nameMatchCount',
     'matchCount',
     'existingDays',

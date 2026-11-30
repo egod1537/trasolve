@@ -27,7 +27,6 @@ import {
 import {
   normalizePlaceLabel,
   normalizeAdministrativeRegionLabel,
-  addressIncludesDestination,
   type VerifiedDestination,
 } from './TripCommandPlanPlaceMatch';
 import { PlacesResponseError } from '@/shared/api/places';
@@ -236,57 +235,55 @@ async function verifyDestinationCandidates(
     if (
       place.id !== candidate.placeId ||
       !place.countryCode ||
-      !place.address?.trim() ||
       (countryCode && countryCode !== place.countryCode)
     ) {
       continue;
     }
-    const versions = await getDestinationLanguages(
-      place,
-      languageCode,
-      requests,
-      onDiagnostic,
-    );
-    if (!versions.length) {
-      continue;
-    }
+    const confirmedCountry = place.countryCode;
     const key = normalizeAdministrativeRegionLabel(query, kind);
-    const names = versions.flatMap((version) => regionNames(version, kind));
-    const typedMatch = names.some(
-      (name) => normalizeAdministrativeRegionLabel(name, kind) === key,
-    );
-    const labelMatch = versions.some(
-      (version) =>
-        normalizeAdministrativeRegionLabel(version.name, kind) === key,
-    );
-    const localityAliases = [
-      ...new Set([...names, ...versions.map((version) => version.name)]),
-    ];
-    if (
-      !key ||
-      !typedMatch ||
-      !labelMatch ||
-      (qualifier &&
-        !versions.some((version) => matchesQualifier(version, qualifier)) &&
-        !isCountryLabel(place.countryCode, qualifier)) ||
-      !addressIncludesDestination(place.address, localityAliases, kind)
-    ) {
-      continue;
+    const namesFrom = (details: PlaceDetails) => regionNames(details, kind);
+    const matchesLabel = (names: readonly string[]) =>
+      !!key &&
+      names.some(
+        (name) => normalizeAdministrativeRegionLabel(name, kind) === key,
+      );
+    const matchesScope = (details: PlaceDetails) =>
+      !qualifier ||
+      matchesQualifier(details, qualifier) ||
+      isCountryLabel(confirmedCountry, qualifier);
+    let names = namesFrom(place);
+    if (!matchesLabel(names) || !matchesScope(place)) {
+      const alternate = await requests.details(
+        place.id,
+        languageCode === 'en' ? 'ja' : 'en',
+      );
+      if (
+        alternate.id !== place.id ||
+        alternate.countryCode !== place.countryCode ||
+        alternate.location.lat !== place.location.lat ||
+        alternate.location.lng !== place.location.lng
+      ) {
+        reportTripPlanDiagnostic(onDiagnostic, {
+          stage: 'destination',
+          outcome: 'rejected',
+          reason: 'destination_translations',
+        });
+        continue;
+      }
+      names = [...new Set([...names, ...namesFrom(alternate)])];
+      if (
+        !matchesLabel(names) ||
+        (!matchesScope(place) && !matchesScope(alternate))
+      ) {
+        continue;
+      }
     }
-    const aliases = [
-      ...new Set([
-        ...localityAliases,
-        ...versions.flatMap((version) => regionNames(version, 'country')),
-      ]),
-    ];
     const destination = Object.freeze({
       requestedLabel: query,
       languageCode,
       countryCode: place.countryCode,
       kind,
       names: Object.freeze(names),
-      aliases: Object.freeze(aliases),
-      localityAliases: Object.freeze(localityAliases),
     });
     matches.push({ place, destination });
   }
@@ -299,37 +296,6 @@ async function verifyDestinationCandidates(
     matchCount: matches.length,
   });
   return matches;
-}
-
-async function getDestinationLanguages(
-  place: PlaceDetails,
-  language: VerifiedDestination['languageCode'],
-  requests: TripPlanPlaceRequests,
-  onDiagnostic?: TripPlanDiagnosticSink,
-): Promise<PlaceDetails[]> {
-  const versions = await Promise.all(
-    (['en', 'ja'] as const).map((languageCode) =>
-      language === languageCode
-        ? place
-        : requests.details(place.id, languageCode),
-    ),
-  );
-  const verified = versions.every(
-    (version) =>
-      version.id === place.id &&
-      version.countryCode === place.countryCode &&
-      version.location.lat === place.location.lat &&
-      version.location.lng === place.location.lng,
-  );
-  if (!verified) {
-    reportTripPlanDiagnostic(onDiagnostic, {
-      stage: 'destination',
-      outcome: 'rejected',
-      reason: 'destination_translations',
-    });
-    return [];
-  }
-  return [place, ...versions.filter((version) => version !== place)];
 }
 
 function regionNames(

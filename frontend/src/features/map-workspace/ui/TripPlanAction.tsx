@@ -158,15 +158,37 @@ export function TripPlanAction({
       {!prepared && !error && !busy && !choice && (
         <p role="status">{L('common:routes.loadingLabel.pageLoading')}</p>
       )}
-      {choice && (
+      {choice?.kind === 'refine' && (
         <fieldset className="trip-ai-place-choices">
           <legend>
-            {choice.kind === 'destination'
-              ? L('common:action.select')
-              : L(
-                  'map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult',
-                )}
+            {L('place:mapSearchToolbar.description.noSearchResults')}
           </legend>
+          <p>{choice.name}</p>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              choice.select(
+                String(new FormData(event.currentTarget).get('query') ?? ''),
+              );
+            }}
+          >
+            <input
+              name="query"
+              aria-label={L('place:mapSearchToolbar.ariaLabel.searchPlace')}
+              defaultValue={choice.query}
+              minLength={2}
+              maxLength={1024}
+              required
+            />
+            <Button type="submit">
+              {L('place:mapSearchToolbar.ariaLabel.search')}
+            </Button>
+          </form>
+        </fieldset>
+      )}
+      {choice && choice.kind !== 'refine' && (
+        <fieldset className="trip-ai-place-choices">
+          <legend>{L('common:action.select')}</legend>
           <p>{choice.name}</p>
           <ul>
             {choice.candidates.map((candidate) => (

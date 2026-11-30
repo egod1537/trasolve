@@ -1,6 +1,5 @@
 import {
   getGoogleMapsLocale,
-  type GoogleMapsLanguageCode,
   type PlaceAutocompleteResponse,
   type PlaceDetails,
 } from '@trasolve/shared';
@@ -87,18 +86,3 @@ export function createTripPlanPlaceRequests(
 export type TripPlanPlaceRequests = ReturnType<
   typeof createTripPlanPlaceRequests
 >;
-
-export function matchingPlaceLanguage(
-  name: string,
-): GoogleMapsLanguageCode | undefined {
-  if (/\p{Script=Hangul}/u.test(name)) {
-    return 'ko';
-  }
-  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name)) {
-    return 'ja';
-  }
-  if (/\p{Script=Cyrillic}/u.test(name)) {
-    return 'mn';
-  }
-  return /\p{Script=Latin}/u.test(name) ? 'en' : undefined;
-}

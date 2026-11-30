@@ -217,6 +217,8 @@ export async function prepareTripCommandPlan(
         requests: placeRequests,
         signal: options.signal,
         destination,
+        userRequest: options.userRequest,
+        previousUserRequest: options.previousUserRequest,
         choosePlace: options.choosePlace,
         onDiagnostic: (event) =>
           reportTripPlanDiagnostic(options.onDiagnostic, {
