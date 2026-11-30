@@ -74,13 +74,20 @@ POST/PUT accept TripInput as JSON, for example:
 ```
 
 Input bodies are strict objects, limited to 2MiB, 100 days and 500 places per day.
+Trip creation accepts an optional `Idempotency-Key` header with a random v4 UUID.
+Retries with the same key for the same signed-in user return the previously created
+trip. The conflict-copy flow keeps its key until the new trip opens and requests
+`template=none` to preserve empty plans in demo workspaces.
+When a delete response is lost, the client checks the trip again. A confirmed
+missing trip completes the delete and clears it from the catalog and address.
+Deletion uses the revision the user confirmed. A concurrent change refreshes the
+catalog before the user can confirm deletion of the latest trip.
 IDs must match `^[a-zA-Z0-9_-]{1,128}$`. Dates and coordinates are validated. All
-responses use `Cache-Control: no-store`. Errors expose only `{error:{code,message}}`:
-400 INVALID_TRIP_REQUEST, 401 AUTHENTICATION_REQUIRED, 404 TRIP_NOT_FOUND, 405 METHOD_NOT_ALLOWED,
-409 TRIP_REVISION_CONFLICT/TRIP_ALREADY_EXISTS, 413 REQUEST_TOO_LARGE,
-415 UNSUPPORTED_MEDIA_TYPE, 503 TRIP_STORAGE_UNAVAILABLE.
-Get/delete of missing trips return 404; the low-level repository delete ignores
-ENOENT. Filesystem paths, contents and stack traces are not returned to clients.
+responses use `Cache-Control: no-store`. Errors use `{error:{code,message}}`.
+Relevant responses include `400 INVALID_TRIP_REQUEST`, `401 AUTHENTICATION_REQUIRED`,
+`404 TRIP_NOT_FOUND`, `405 METHOD_NOT_ALLOWED`, `409 TRIP_ALREADY_EXISTS`,
+`412 TRIP_REVISION_CONFLICT`, `413 REQUEST_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`,
+`428 TRIP_PRECONDITION_REQUIRED`, and `503 TRIP_STORAGE_UNAVAILABLE`.
 
 ## Storage and current user
 
@@ -115,16 +122,20 @@ strong ETag. PUT and DELETE require that value in If-Match; missing precondition
 428 and stale revisions on accessible trips are 412. DELETE also returns its advanced
 revision as an ETag.
 
-`LocalFileTripRepository` remains as a rollback and migration source only. Runtime
-does not instantiate it and never dual-writes. Existing files under
-`.local/trasolve/users` or the deployment data volume remain untouched until an
-explicit owner-mapped migration is run.
+`LocalFileTripRepository` supports development and rollback. Local deletion
+atomically replaces the trip document with a marker so a delayed creation retry
+cannot restore the trip. The owner-mapped migration skips deletion markers.
+Production trip persistence uses PostgreSQL.
 
 ## Frontend
 
 `/map` lists stored trips and supports an empty state. New-trip creation is explicit;
 the optional Tokyo example button submits sample content through the same API and
 receives canonical server IDs. No automatic seed runs inside the repository.
+The picker and command console use `TripCreationRequests` to retain a creation
+request key per account and intent in the browser tab. Retrying an interrupted
+creation uses the same key, including after a reload. Receiving the saved trip
+releases the key so a later deliberate creation gets its own trip.
 The initial picker supports trip selection and creation; the map sidebar supports
 day drag/drop and one shared Place/Polyline drag/drop order. Place items may retain
 their existing cross-day move behavior; polylines remain in their owning day so
@@ -139,14 +150,25 @@ Mutations still use the existing APIs; dates and other fields are preserved.
 It serializes writes per Trip and captures each request's revision before waiting, so
 a queued stale save cannot reuse an earlier save's newer ETag. On 412 it does not retry
 the PUT: it reloads the latest server Trip, updates the revision cache and surfaces a
-conflict to `TripEditController`. The controller replaces the stale local snapshot,
-clears its undo history, stops any automatic follow-up save and displays the conflict.
+conflict to `TripEditController`. A canonical trip with the submitted content
+confirms the save, including after a lost response. When the content differs, the
+controller keeps the local draft and blocks writes to the original trip. The save
+status lets the user save the draft as a separate trip and opens the copy after the
+server confirms it.
+
+An authoritative missing-trip response clears the saved revision. A confirmed
+edit with no local draft returns to the trip catalog. When autosave finds a
+missing trip, the user's local edits remain available for saving as a new trip.
+
+Undo and redo can restore a day, place or route after its deletion has been saved.
+Autosave submits a restored entity with a temporary ID and updates the draft, route
+references and edit history when the server assigns the canonical ID.
 
 `src/pages/map/domain/tripMapping.ts` maps persisted data to the existing map view
 types; the sample creation helper maps the example to an API input. TripStore
 holds a non-null snapshot only inside the selected TripSession. TripEditController applies optimistic mutations,
-then replaces them with the server response or rolls back on failure. Opening a trip
-fetches it through the frontend repository and mounts a new TripSession/TripProvider.
+then adopts confirmed server responses. Opening a trip fetches it through the frontend
+repository, updates the address and mounts a new TripSession/TripProvider.
 Frontend TripRepository describes HTTP persistence; backend TripRepository describes
 server storage. MapPage creates no store or edit controller before selection.
 Selection, sidebar state, AI panel

@@ -16,6 +16,7 @@ export function CheckoutConfirmationDialog() {
     return null;
   }
   const product = checkout.product;
+  const retry = billing.checkoutRetry;
   const number = new Intl.NumberFormat(getLanguage());
   const money = new Intl.NumberFormat(getLanguage(), {
     style: 'currency',
@@ -31,7 +32,12 @@ export function CheckoutConfirmationDialog() {
             tokens: number.format(product.tokens),
           });
   const cancel = () => {
-    if (!billing.busy) {
+    if (billing.busy) {
+      return;
+    }
+    if (retry) {
+      billing.closePlans();
+    } else {
       void billing.finishCheckout('cancel');
     }
   };
@@ -81,17 +87,17 @@ export function CheckoutConfirmationDialog() {
       )}
       <div className="billing-checkout-actions">
         <Button ref={cancelRef} disabled={billing.busy} onClick={cancel}>
-          {L('common:action.cancel')}
+          {retry ? L('common:action.close') : L('common:action.cancel')}
         </Button>
         <Button
           variant="primary"
           loading={billing.busy}
-          onClick={() => void billing.finishCheckout('success')}
+          onClick={() => void billing.finishCheckout(retry ?? 'success')}
         >
-          {L('admin:common.action.confirm')}
+          {retry ? L('common:action.retry') : L('admin:common.action.confirm')}
         </Button>
       </div>
-      {checkout.mode === 'debug' && (
+      {checkout.mode === 'debug' && !retry && (
         <details className="billing-checkout-tools">
           <summary>{L('auth:billing.debugMode')}</summary>
           <Button

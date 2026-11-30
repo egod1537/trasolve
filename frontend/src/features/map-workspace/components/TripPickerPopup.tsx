@@ -28,6 +28,7 @@ import { TripMapPreview } from '@/features/map-workspace/components/TripMapPrevi
 import { TripPreviewPool } from './TripPreviewPool';
 import { TripDeleteConfirmation } from '@/features/map-workspace/components/TripDeleteConfirmation';
 import { useTutorial } from '@/features/onboarding';
+import { useCommandRuntime } from '../command-console/CommandProvider';
 
 type CommonProps = {
   mode: MapWorkspaceMode;
@@ -41,6 +42,7 @@ type CommonProps = {
   onRefresh: () => void;
   onOpen: (id: string) => void;
   onLogin: () => void;
+  exampleTripId: string | null;
 };
 
 type Props = CommonProps &
@@ -50,7 +52,7 @@ type Props = CommonProps &
         onCreate: () => void;
         onCreateSeoulExample: () => void;
         onCreateTokyoExample: () => void;
-        onDelete: (id: string) => void;
+        onDelete: (trip: Trip) => void;
       }
     | {
         mode: 'readonly';
@@ -77,10 +79,12 @@ export function TripPickerPopup({
   onCreateTokyoExample,
   onDelete,
   onLogin,
+  exampleTripId,
 }: Props) {
   const L = useL();
   const mobile = useLayoutMaxWidth();
   const tutorial = useTutorial();
+  const { beforeNavigate } = useCommandRuntime();
   const titleId = useId();
   const [deletingTrip, setDeletingTrip] = useState<Trip | null>(null);
   useScreenView(ANALYTICS_SCREENS.tripPicker);
@@ -107,7 +111,11 @@ export function TripPickerPopup({
       closeOnEscape={canClose && deletingTrip === null && !tutorial?.active}
       onClose={onClose}
       accessory={
-        <MapUserControls onOpenTripPicker={onRefresh} showTokens={false} />
+        <MapUserControls
+          onOpenTripPicker={onRefresh}
+          onBeforeLeave={beforeNavigate}
+          showTokens={false}
+        />
       }
     >
       <header className="trip-map-picker-header">
@@ -295,6 +303,11 @@ export function TripPickerPopup({
                         >
                           {trip.title}
                         </strong>
+                        {trip.id === exampleTripId && (
+                          <span className="trip-map-picker-example-badge">
+                            {L('auth:tokenPlans.preview')}
+                          </span>
+                        )}
                       </button>
                       <div className="trip-map-picker-item-actions">
                         {mode === 'edit' && (
@@ -337,9 +350,8 @@ export function TripPickerPopup({
           trip={deletingTrip}
           onCancel={() => setDeletingTrip(null)}
           onConfirm={() => {
-            const id = deletingTrip.id;
+            onDelete(deletingTrip);
             setDeletingTrip(null);
-            onDelete(id);
           }}
         />
       )}

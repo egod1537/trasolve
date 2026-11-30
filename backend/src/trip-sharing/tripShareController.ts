@@ -16,6 +16,7 @@ import {
   type UpdateTripShareRequest,
 } from '@trasolve/shared';
 import type { AuthRepository } from '../auth/authRepository.js';
+import { TripError } from '../trip/errors.js';
 import type { TripController } from '../trip/tripController.js';
 import type { TripRepository } from '../trip/tripRepository.js';
 import type { TripShare } from '../share/tripShare.js';
@@ -26,6 +27,7 @@ import {
 } from '../share/tripShareRepository.js';
 import {
   invalidTripShareRequest,
+  tripShareCopyConflict,
   tripShareNotFound,
   tripShareStorageUnavailable,
   tripShareTokenConflict,
@@ -137,6 +139,7 @@ export class TripShareController {
   public async copySharedTrip(
     actorUserId: string,
     token: string,
+    idempotencyKey?: string,
   ): Promise<TripShareCopyResponse> {
     if (!tripIdSchema.safeParse(actorUserId).success) {
       throw invalidTripShareRequest();
@@ -145,12 +148,19 @@ export class TripShareController {
     if (!parsedToken.success) {
       throw tripShareNotFound();
     }
-    const key = `${actorUserId}:${parsedToken.data}`;
+    const creationKey = idempotencyKey
+      ? `shared-trip:${parsedToken.data}:${idempotencyKey}`
+      : undefined;
+    const key = `${actorUserId}:${creationKey ?? parsedToken.data}`;
     const current = this.copyOperations.get(key);
     if (current) {
       return current;
     }
-    const pending = this.createSharedTripCopy(actorUserId, parsedToken.data);
+    const pending = this.createSharedTripCopy(
+      actorUserId,
+      parsedToken.data,
+      creationKey,
+    );
     this.copyOperations.set(key, pending);
     try {
       return await pending;
@@ -170,7 +180,17 @@ export class TripShareController {
   private async createSharedTripCopy(
     actorUserId: string,
     token: string,
+    creationKey?: string,
   ): Promise<TripShareCopyResponse> {
+    if (creationKey) {
+      const existing = await this.tripController.findTripForCreation(
+        actorUserId,
+        creationKey,
+      );
+      if (existing) {
+        return { tripId: existing.trip.id };
+      }
+    }
     const { share, trip } = await this.getSharedSource(token);
     await this.getOwner(share.ownerUserId);
     const input: TripInput = {
@@ -179,8 +199,23 @@ export class TripShareController {
       ...(trip.startDate ? { startDate: trip.startDate } : {}),
       ...(trip.endDate ? { endDate: trip.endDate } : {}),
     };
-    const copied = await this.tripController.createTrip(actorUserId, input);
-    return tripShareCopyResponseSchema.parse({ tripId: copied.trip.id });
+    try {
+      const copied = await this.tripController.createTrip(
+        actorUserId,
+        input,
+        creationKey,
+      );
+      return tripShareCopyResponseSchema.parse({ tripId: copied.trip.id });
+    } catch (cause) {
+      if (
+        creationKey &&
+        cause instanceof TripError &&
+        cause.code === 'TRIP_ALREADY_EXISTS'
+      ) {
+        throw tripShareCopyConflict();
+      }
+      throw cause;
+    }
   }
 
   private async getSharedSource(

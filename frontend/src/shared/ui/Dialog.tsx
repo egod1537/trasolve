@@ -2,7 +2,6 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -16,11 +15,21 @@ const FOCUSABLE_SELECTOR = [
   'select:not(:disabled)',
   'textarea:not(:disabled)',
   '[href]',
+  'details > summary:first-of-type',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
-const activeDialogs: symbol[] = [];
+type ActiveDialog = { root: HTMLDivElement; panel: HTMLElement };
+const activeDialogs: ActiveDialog[] = [];
 let scrollLocks = 0;
 let previousBodyOverflow = '';
+
+export function hasOpenDialog(): boolean {
+  return activeDialogs.length > 0;
+}
+
+export function isWithinTopDialog(element: HTMLElement | null): boolean {
+  return activeDialogs.at(-1)?.root.contains(element) ?? false;
+}
 
 type Props = {
   children: ReactNode;
@@ -60,32 +69,30 @@ export function Dialog({
 }: Props) {
   const dialogRef = useRef<HTMLElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
-  const identity = useRef(Symbol('dialog'));
+  const active = useRef<ActiveDialog | null>(null);
 
   useLayoutEffect(() => {
-    if (!open) {
+    const root = backdropRef.current;
+    const panel = dialogRef.current;
+    if (!open || !root || !panel) {
       return;
     }
-    const key = identity.current;
-    activeDialogs.push(key);
-    return () => {
-      const index = activeDialogs.indexOf(key);
-      if (index !== -1) {
-        activeDialogs.splice(index, 1);
-      }
-    };
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      return;
-    }
+    const dialog = { root, panel };
     const previousFocus = document.activeElement;
-    const target =
-      initialFocusRef?.current ?? getFocusable(dialogRef.current)[0];
-    (target ?? dialogRef.current)?.focus({ preventScroll: true });
+    active.current = dialog;
+    activeDialogs.push(dialog);
+    focusDialog(dialog, initialFocusRef?.current);
     return () => {
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+      const wasTop = activeDialogs.at(-1) === dialog;
+      activeDialogs.splice(activeDialogs.indexOf(dialog), 1);
+      active.current = null;
+      if (!wasTop) {
+        return;
+      }
+      const remaining = activeDialogs.at(-1);
+      if (remaining) {
+        focusDialog(remaining, previousFocus);
+      } else if (canFocus(previousFocus)) {
         previousFocus.focus({ preventScroll: true });
       }
     };
@@ -109,44 +116,30 @@ export function Dialog({
   }, [open]);
 
   useEffect(() => {
-    if (!open || !closeOnEscape) {
+    if (!open) {
       return;
     }
-    const close = (event: globalThis.KeyboardEvent): void => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const dialog = active.current;
       if (
-        event.key === 'Escape' &&
-        !event.defaultPrevented &&
-        activeDialogs.at(-1) === identity.current
+        !dialog ||
+        event.defaultPrevented ||
+        activeDialogs.at(-1) !== dialog
       ) {
+        return;
+      }
+      if (event.key === 'Tab') {
+        trapDialogFocus(dialog, event);
+      } else if (event.key === 'Escape' && closeOnEscape) {
         event.preventDefault();
         event.stopImmediatePropagation();
         onClose();
       }
     };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [closeOnEscape, onClose, open]);
 
-  const trapFocus = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.key !== 'Tab' || activeDialogs.at(-1) !== identity.current) {
-      return;
-    }
-    const focusable = getFocusable(backdropRef.current);
-    if (!focusable.length) {
-      event.preventDefault();
-      dialogRef.current?.focus();
-      return;
-    }
-    const first = focusable[0]!;
-    const last = focusable.at(-1)!;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
   const closeFromBackdrop = (event: MouseEvent<HTMLDivElement>): void => {
     if (closeOnBackdrop && event.target === event.currentTarget) {
       onClose();
@@ -163,7 +156,6 @@ export function Dialog({
       aria-labelledby={accessory ? labelledBy : undefined}
       aria-describedby={accessory ? describedBy : undefined}
       aria-busy={accessory ? busy || undefined : undefined}
-      onKeyDown={accessory ? trapFocus : undefined}
       onMouseDown={closeFromBackdrop}
     >
       <section
@@ -176,7 +168,6 @@ export function Dialog({
         aria-describedby={accessory ? undefined : describedBy}
         aria-busy={busy || undefined}
         tabIndex={-1}
-        onKeyDown={accessory ? undefined : trapFocus}
         onMouseDown={(event) => event.stopPropagation()}
       >
         {children}
@@ -194,12 +185,53 @@ export function Dialog({
   return portal ? createPortal(content, document.body) : content;
 }
 
-function getFocusable(root: HTMLElement | null): HTMLElement[] {
-  return Array.from(
-    root?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [],
-  ).filter(
-    (element) =>
-      element.getClientRects().length > 0 &&
-      getComputedStyle(element).visibility !== 'hidden',
+function focusDialog(dialog: ActiveDialog, preferred?: Element | null): void {
+  const target =
+    dialog.root.contains(preferred ?? null) && canFocus(preferred)
+      ? preferred
+      : (getFocusable(dialog.root)[0] ?? dialog.panel);
+  target.focus({ preventScroll: true });
+}
+
+function trapDialogFocus(dialog: ActiveDialog, event: KeyboardEvent): void {
+  const focusable = getFocusable(dialog.root);
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const focused = document.activeElement;
+  if (
+    !first ||
+    !dialog.root.contains(focused) ||
+    focused === dialog.panel ||
+    focused === (event.shiftKey ? first : last)
+  ) {
+    event.preventDefault();
+    (event.shiftKey ? (last ?? dialog.panel) : (first ?? dialog.panel)).focus();
+  }
+}
+
+function canFocus(element: Element | null | undefined): element is HTMLElement {
+  return (
+    element instanceof HTMLElement &&
+    element.isConnected &&
+    element !== document.body &&
+    !element.matches(':disabled') &&
+    !element.closest('[inert]') &&
+    element.getClientRects().length > 0 &&
+    getComputedStyle(element).visibility !== 'hidden'
   );
+}
+
+function getFocusable(root: HTMLElement): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+  ).filter((element) => {
+    const closedDetails = element.closest('details:not([open])');
+    return (
+      canFocus(element) &&
+      (!closedDetails ||
+        closedDetails
+          .querySelector(':scope > summary:first-of-type')
+          ?.contains(element))
+    );
+  });
 }

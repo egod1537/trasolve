@@ -84,7 +84,6 @@ export function getPreviewOffset(
   dayId: string,
   placeId: string,
   dragState: PlaceDragState | null,
-  dayPreviewOffset: number,
 ): number {
   if (!dragState) {
     return 0;
@@ -92,7 +91,7 @@ export function getPreviewOffset(
   const dragging =
     dragState.sourceDayId === dayId && dragState.placeId === placeId;
   if (dragging) {
-    return dragState.currentY - dragState.startY - dayPreviewOffset;
+    return dragState.currentY - dragState.startY;
   }
   return 0;
 }
@@ -116,7 +115,6 @@ export type DayLayerSectionProps = Omit<
   active: boolean;
   visible: boolean;
   dayIndex: number;
-  layerItemDayPreviewOffset: number;
   expanded: boolean;
   placeDropTargetPending: boolean;
   reorder: ReorderControls;
@@ -127,6 +125,7 @@ export type DayLayerSectionProps = Omit<
   detailPlaceId: string | null;
   detailPolylineId: string | null;
   onRenameDay: (dayId: string, title: string) => void;
+  onImportDayFile: (day: { id: string; title: string }) => void;
   onUpdateDayColor: (dayId: string, color: string) => void;
   onRequestDeleteDay: (day: { id: string; title: string }) => void;
   onShuffleDayPlaces: (dayId: string) => void;

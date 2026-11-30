@@ -6,6 +6,7 @@ import { CHAT_LIMITS } from '@trasolve/shared';
 
 import { downloadChatMarkdown } from '@/features/ai-chat/lib/chatMarkdown';
 import { ChatAssistantBody } from './ChatAssistantBody';
+import { ChatErrorMessage } from './ChatErrorMessage';
 import { AiPanelFrame } from '@/features/ai-chat/ui/AiPanelFrame';
 
 import { CloseIcon } from '@/shared/ui/icons';
@@ -283,6 +284,7 @@ const LegacyMapAiPanel = forwardRef<MapAiPanelHandle, Props>(
                     className="trip-map-ai-message is-assistant"
                   >
                     <ChatAssistantBody
+                      messageId={message.id}
                       content={message.content}
                       context={message.requestContext}
                       renderActions={renderAssistantActions}
@@ -307,9 +309,10 @@ const LegacyMapAiPanel = forwardRef<MapAiPanelHandle, Props>(
                 </p>
               )}
               {selectedThread.error && (
-                <p className="trip-map-ai-message is-assistant" role="alert">
-                  {selectedThread.error}
-                </p>
+                <ChatErrorMessage
+                  className="trip-map-ai-message is-assistant"
+                  error={selectedThread.error}
+                />
               )}
             </ScrollArea>
 

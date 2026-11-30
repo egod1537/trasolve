@@ -1,12 +1,10 @@
 import { type Trip } from '@trasolve/shared';
-import {
-  defineTripCommand,
-  type TripCommand,
-} from '@/features/map-workspace/command/TripCommand';
+import type { TripCommand } from '@/features/map-workspace/command/TripCommand';
 import { TripCommandDispatcher } from '@/features/map-workspace/command/TripCommandDispatcher';
 
 import {
   TripRevisionConflictError,
+  TripUnavailableError,
   type TripRepository,
 } from '@/entities/trip';
 import type { TripStore } from '@/features/map-workspace/store/TripStore';
@@ -20,7 +18,24 @@ export type PersistedBatchOutcome =
   | 'aborted'
   | 'conflict'
   | 'not_committed'
+  | 'unavailable'
   | 'unknown_commit';
+export type CanonicalBatchOutcome = 'committed' | 'not_committed' | 'conflict';
+export type TripBatchRecoveryHandler = (outcome: CanonicalBatchOutcome) => void;
+export type PersistedBatchOptions = {
+  beforeSave?: (
+    before: Trip,
+    staged: Trip,
+    signal: AbortSignal,
+  ) => Promise<void>;
+  onRecovered?: TripBatchRecoveryHandler;
+};
+
+export type UnconfirmedTripBatch = {
+  trip: Trip;
+  onRecovered?: TripBatchRecoveryHandler;
+};
+
 type PersistedBatchContext = {
   store: TripStore;
   repository: TripRepository;
@@ -29,9 +44,74 @@ type PersistedBatchContext = {
   isDestroyed: () => boolean;
   clearAutosaveTimer: () => void;
   publish: (trip: Trip) => void;
-  markUnknown: () => void;
+  markUnknown: (staged: Trip) => void;
+  beforeSave: PersistedBatchOptions['beforeSave'];
   release: () => void;
 };
+
+type TripBatchReadback =
+  | { trip: Trip; unavailable?: never }
+  | { unavailable: TripUnavailableError; trip?: never };
+
+export async function readTripBatchCanonical(
+  repository: TripRepository,
+  id: string,
+  signal: AbortSignal,
+): Promise<TripBatchReadback | null> {
+  try {
+    const trip = await repository.getTrip(id, signal);
+    return !signal.aborted && trip.id === id ? { trip } : null;
+  } catch (cause) {
+    return !signal.aborted && cause instanceof TripUnavailableError
+      ? { unavailable: cause }
+      : null;
+  }
+}
+
+export function publishTripBatchReadback(
+  before: Trip,
+  staged: Trip,
+  canonical: TripBatchReadback,
+  context: Pick<PersistedBatchContext, 'store' | 'dispatcher' | 'publish'>,
+): CanonicalBatchOutcome | 'unavailable' {
+  if (canonical.unavailable) {
+    context.dispatcher.resetHistory();
+    context.store.setState({
+      trip: before,
+      status: 'unavailable',
+      error: canonical.unavailable.message,
+    });
+    return 'unavailable';
+  }
+  const outcome = resolvePersistedTripBatch(
+    before,
+    staged,
+    canonical.trip,
+    context.dispatcher,
+  );
+  context.publish(canonical.trip);
+  return outcome;
+}
+
+function resolvePersistedTripBatch(
+  before: Trip,
+  staged: Trip,
+  canonical: Trip,
+  dispatcher: TripCommandDispatcher,
+): CanonicalBatchOutcome {
+  // Newly created entities can have different IDs after canonical readback.
+  const canonicalKey = semanticTripKey(canonical, before);
+  if (canonicalKey === semanticTripKey(staged, before)) {
+    dispatcher.recordConfirmedChange(before);
+    return 'committed';
+  }
+  if (canonicalKey === semanticTripKey(before, before)) {
+    return 'not_committed';
+  }
+  dispatcher.resetHistory();
+  return 'conflict';
+}
+
 export async function runPersistedTripBatch(
   commands: readonly TripCommand[],
   controller: AbortController,
@@ -60,12 +140,15 @@ export async function runPersistedTripBatch(
       }
       return 'rejected';
     }
+    if (context.beforeSave && !controller.signal.aborted) {
+      await context.beforeSave(before.trip, staged.trip, controller.signal);
+    }
     if (controller.signal.aborted) {
       return context.isDestroyed() ? 'destroyed' : 'aborted';
     }
     saveAttempted = true;
     const saved = await context.repository.saveTrip(
-      context.tripId,
+      before.trip,
       createTripInput(staged.trip),
       controller.signal,
     );
@@ -87,12 +170,7 @@ export async function runPersistedTripBatch(
     ) {
       throw new TripRevisionConflictError(canonical);
     }
-    const published = await context.dispatcher.execute(
-      defineTripCommand(() => canonical),
-    );
-    if (!published) {
-      throw new Error(L('map:tripEditController.runSave.error.failedSaveTrip'));
-    }
+    context.dispatcher.recordConfirmedChange(before.trip);
     context.publish(canonical);
     return 'committed';
   } catch (cause) {
@@ -105,54 +183,34 @@ export async function runPersistedTripBatch(
     }
     // A failed response may follow a committed write. Decide only from the
     // canonical Trip: never assume success or failure without reading it.
-    let canonical: Trip | null = null;
-    if (cause instanceof TripRevisionConflictError) {
-      canonical = cause.latestTrip;
-    } else {
-      try {
-        const reloaded = await context.repository.getTrip(
-          context.tripId,
-          controller.signal,
-        );
-        canonical = reloaded.id === context.tripId ? reloaded : null;
-      } catch {
-        canonical = null;
-      }
-    }
+    const canonical =
+      cause instanceof TripRevisionConflictError
+        ? { trip: cause.latestTrip }
+        : cause instanceof TripUnavailableError
+          ? { unavailable: cause }
+          : await readTripBatchCanonical(
+              context.repository,
+              context.tripId,
+              controller.signal,
+            );
     if (context.isDestroyed() || controller.signal.aborted) {
       return context.isDestroyed() ? 'destroyed' : 'aborted';
     }
-    context.dispatcher.resetHistory();
     if (!canonical) {
-      // UNKNOWN_COMMIT: keep the last confirmed snapshot, block blind retry.
-      context.markUnknown();
+      context.markUnknown(staged.trip);
       context.store.setState({
         trip: before.trip,
         status: 'error',
-        error: L('map:tripEditController.runSave.error.failedSaveTrip'),
+        error: L('map:tripRecovery.message.unconfirmed'),
       });
       return 'unknown_commit';
     }
-    // Entities that existed before the batch keep their ids; entities the
-    // batch created are matched by position, so a committed add_day/add_place
-    // is not mistaken for an external change.
-    const knownIds = new Set<string>(
-      before.trip.days.flatMap((day) => [
-        day.id,
-        ...day.places.map((place) => place.id),
-        ...day.polylines.map((polyline) => polyline.id),
-      ]),
+    return publishTripBatchReadback(
+      before.trip,
+      staged.trip,
+      canonical,
+      context,
     );
-    const canonicalKey = semanticTripKey(canonical, knownIds);
-    context.publish(canonical);
-    // "committed" means the canonical Trip equals the intended result; it does
-    // not prove that this particular PUT produced it.
-    if (canonicalKey === semanticTripKey(staged.trip, knownIds)) {
-      return 'committed';
-    }
-    return canonicalKey === semanticTripKey(before.trip, knownIds)
-      ? 'not_committed'
-      : 'conflict';
   } finally {
     context.release();
   }

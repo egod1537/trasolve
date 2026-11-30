@@ -3,29 +3,27 @@ import {
   executeTripCommandInput,
   type CommandExecutionResult,
 } from './tripCommandExecution';
-export type { CommandExecutionResult } from './tripCommandExecution';
 import { TripEditCommands } from './TripEditCommands';
 import {
+  publishTripBatchReadback,
+  readTripBatchCanonical,
   runPersistedTripBatch,
+  type CanonicalBatchOutcome,
+  type PersistedBatchOptions,
   type PersistedBatchOutcome,
+  type UnconfirmedTripBatch,
 } from './persistedTripBatch';
 import { createTripInput } from './tripPersistenceMapping';
 export type { PersistedBatchOutcome } from './persistedTripBatch';
-import { tripSchema, type TripInput } from '@trasolve/shared';
+import type { Trip } from '@trasolve/shared';
 import { type TripCommand } from '@/features/map-workspace/command/TripCommand';
 import {
   TripCommandDispatcher,
   type TripHistorySnapshot,
 } from '@/features/map-workspace/command/TripCommandDispatcher';
 
-import { type TripRepository } from '@/entities/trip';
+import type { TripRepository } from '@/entities/trip';
 import type { TripStore } from '@/features/map-workspace/store/TripStore';
-
-export type { PlaceInput } from '@/features/map-workspace/command/tripCommands';
-
-export type TripEditControllerOptions = {
-  debouncedAutosave: boolean;
-};
 
 const AUTOSAVE_DELAY_MS = 700;
 
@@ -33,11 +31,9 @@ export class TripEditController extends TripEditCommands {
   public constructor(
     private readonly store: TripStore,
     private readonly repository: TripRepository,
-    options: TripEditControllerOptions,
   ) {
     super();
-    this.tripId = tripSchema.parse(store.getState().trip).id;
-    this.debouncedAutosave = options.debouncedAutosave;
+    this.confirmedTrip = store.getState().trip;
     this.commandDispatcher = new TripCommandDispatcher(store);
   }
 
@@ -65,12 +61,14 @@ export class TripEditController extends TripEditCommands {
     if (this.persistedCompletion) {
       return this.persistedCompletion;
     }
-    if (this.destroyed || this.unknownCommit) {
-      return false;
-    }
-
     const targetRevision = this.revision;
     const currentStatus = this.store.getState().status;
+    if (this.destroyed || this.unknownCommit || currentStatus === 'conflict') {
+      return false;
+    }
+    if (currentStatus === 'unavailable') {
+      return true;
+    }
     this.clearAutosaveTimer();
     if (this.lastSavedRevision >= targetRevision && currentStatus !== 'error') {
       return true;
@@ -98,34 +96,29 @@ export class TripEditController extends TripEditCommands {
   }
 
   public get canUndo(): boolean {
-    return !this.destroyed && this.commandDispatcher.canUndo;
+    return this.canEdit && this.commandDispatcher.canUndo;
   }
 
   public get canRedo(): boolean {
-    return !this.destroyed && this.commandDispatcher.canRedo;
+    return this.canEdit && this.commandDispatcher.canRedo;
   }
 
   public undo(): Promise<boolean> {
-    if (this.destroyed || this.persistedController || this.unknownCommit) {
+    if (!this.canEdit) {
       return Promise.resolve(false);
     }
     return this.completeLocalChange(this.commandDispatcher.undo());
   }
 
   public redo(): Promise<boolean> {
-    if (this.destroyed || this.persistedController || this.unknownCommit) {
+    if (!this.canEdit) {
       return Promise.resolve(false);
     }
     return this.completeLocalChange(this.commandDispatcher.redo());
   }
 
   public executeBatch(commands: readonly TripCommand[]): Promise<boolean> {
-    if (
-      this.destroyed ||
-      this.persistedController ||
-      this.unknownCommit ||
-      commands.length === 0
-    ) {
+    if (!this.canEdit || commands.length === 0) {
       return Promise.resolve(false);
     }
     return this.completeLocalChange(
@@ -133,22 +126,13 @@ export class TripEditController extends TripEditCommands {
     );
   }
 
-  /** Publish a confirmed batch only after canonical persistence and readback. */
-  public executePersistedBatch(
-    commands: readonly TripCommand[],
-  ): Promise<boolean> {
-    return this.executePersistedBatchDetailed(commands).then(
-      (outcome) => outcome === 'committed',
-    );
-  }
-
   /**
-   * Same as executePersistedBatch, but preserves why a batch was not applied.
-   * `unknown_commit` means the save result could not be confirmed; the batch is
-   * never retried until the canonical Trip is read back successfully.
+   * Publish a batch after canonical persistence and readback.
+   * An unknown commit blocks writes until the canonical Trip can be read.
    */
   public executePersistedBatchDetailed(
     commands: readonly TripCommand[],
+    options: PersistedBatchOptions = {},
   ): Promise<PersistedBatchOutcome> {
     if (this.destroyed) {
       return Promise.resolve('destroyed');
@@ -168,15 +152,37 @@ export class TripEditController extends TripEditCommands {
     }
     const controller = new AbortController();
     this.persistedController = controller;
-    const completion = this.runPersistedBatch(commands, controller);
+    const completion = this.runPersistedBatch(commands, controller, options);
     this.persistedCompletion = completion.then(
-      (outcome) => outcome === 'committed',
+      (outcome) => outcome === 'committed' || outcome === 'unavailable',
     );
     return completion;
   }
 
   public get hasUnknownCommit(): boolean {
-    return this.unknownCommit;
+    return this.unknownCommit !== null;
+  }
+
+  public get hasUnconfirmedChanges(): boolean {
+    const { status } = this.store.getState();
+    return (
+      this.hasUnknownCommit ||
+      this.revision > this.lastSavedRevision ||
+      status === 'dirty' ||
+      status === 'saving' ||
+      status === 'conflict'
+    );
+  }
+
+  public saveConflictCopy(signal: AbortSignal): Promise<Trip | null> {
+    const { trip, status } = this.store.getState();
+    if (this.destroyed || status !== 'conflict' || signal.aborted) {
+      return Promise.resolve(null);
+    }
+    return this.repository.createTrip(createTripInput(trip), signal, {
+      idempotencyKey: (this.conflictCopyKey ??= crypto.randomUUID()),
+      template: 'none',
+    });
   }
 
   /** Stable primitive snapshot so UI can observe recovery with useSyncExternalStore. */
@@ -195,58 +201,52 @@ export class TripEditController extends TripEditCommands {
    * is the only path that clears the unknown state. It refuses to run while
    * local edits are unsaved or a save is in flight, so they are never replaced.
    */
-  public async reconcileUnknownCommit(): Promise<boolean> {
+  public async reconcileUnknownCommit(): Promise<CanonicalBatchOutcome | null> {
     const status = this.store.getState().status;
+    const pending = this.unknownCommit;
     if (
       this.destroyed ||
-      !this.unknownCommit ||
+      !pending ||
       this.persistedController ||
       this.pending ||
-      this.autosaveTimer !== null ||
-      this.flushAfterPending ||
-      // A failed save can leave a local edit that was never stored.
-      this.revision > this.lastSavedRevision ||
-      status === 'dirty' ||
-      status === 'saving'
+      status !== 'error' ||
+      this.revision > this.lastSavedRevision
     ) {
-      return false;
+      return null;
     }
     const controller = new AbortController();
     this.persistedController = controller;
+    let outcome: CanonicalBatchOutcome;
     try {
-      const canonical = await this.repository.getTrip(
-        this.tripId,
+      const canonical = await readTripBatchCanonical(
+        this.repository,
+        this.confirmedTrip.id,
         controller.signal,
       );
-      if (
-        this.destroyed ||
-        controller.signal.aborted ||
-        canonical.id !== this.tripId
-      ) {
-        return false;
+      if (!canonical || this.destroyed || controller.signal.aborted) {
+        return null;
       }
-      // An edit may have started while the readback was in flight.
-      const current = this.store.getState().status;
-      if (
-        current === 'dirty' ||
-        current === 'saving' ||
-        this.revision > this.lastSavedRevision
-      ) {
-        return false;
-      }
-      this.commandDispatcher.resetHistory();
-      this.setUnknownCommit(false);
-      this.revision += 1;
-      this.lastSavedRevision = this.revision;
-      this.store.setState({ trip: canonical, status: 'ready', error: null });
-      return true;
+      this.setUnknownCommit(null);
+      const result = publishTripBatchReadback(
+        this.confirmedTrip,
+        pending.trip,
+        canonical,
+        {
+          store: this.store,
+          dispatcher: this.commandDispatcher,
+          publish: (trip) => this.publishCanonical(trip),
+        },
+      );
+      outcome = result === 'unavailable' ? 'conflict' : result;
     } catch {
-      return false;
+      return null;
     } finally {
       if (this.persistedController === controller) {
         this.persistedController = null;
       }
     }
+    pending.onRecovered?.(outcome);
+    return outcome;
   }
 
   public executeTripCommandString(
@@ -275,9 +275,7 @@ export class TripEditController extends TripEditCommands {
     this.persistedController?.abort();
   }
 
-  private readonly tripId: string;
-
-  private readonly debouncedAutosave: boolean;
+  private confirmedTrip: Trip;
 
   private readonly commandDispatcher: TripCommandDispatcher;
 
@@ -286,6 +284,7 @@ export class TripEditController extends TripEditCommands {
   private commandCompletion: Promise<void> = Promise.resolve();
 
   private destroyed = false;
+  private conflictCopyKey: string | null = null;
 
   private flushAfterPending = false;
 
@@ -301,37 +300,33 @@ export class TripEditController extends TripEditCommands {
 
   private persistedCompletion: Promise<boolean> | null = null;
 
-  private unknownCommit = false;
+  private unknownCommit: UnconfirmedTripBatch | null = null;
 
   private readonly recoveryListeners = new Set<() => void>();
 
-  private setUnknownCommit(value: boolean): void {
+  private setUnknownCommit(value: UnconfirmedTripBatch | null): void {
     if (this.unknownCommit === value) {
       return;
     }
     this.unknownCommit = value;
-    for (const listener of [...this.recoveryListeners]) {
-      listener();
-    }
+    [...this.recoveryListeners].forEach((listener) => listener());
   }
 
   private runPersistedBatch(
     commands: readonly TripCommand[],
     controller: AbortController,
+    { beforeSave, onRecovered }: PersistedBatchOptions,
   ): Promise<PersistedBatchOutcome> {
     return runPersistedTripBatch(commands, controller, {
       store: this.store,
       repository: this.repository,
-      tripId: this.tripId,
+      tripId: this.confirmedTrip.id,
       dispatcher: this.commandDispatcher,
       isDestroyed: () => this.destroyed,
       clearAutosaveTimer: () => this.clearAutosaveTimer(),
-      publish: (canonical) => {
-        this.revision += 1;
-        this.lastSavedRevision = this.revision;
-        this.store.setState({ trip: canonical, status: 'ready', error: null });
-      },
-      markUnknown: () => this.setUnknownCommit(true),
+      publish: (canonical) => this.publishCanonical(canonical),
+      markUnknown: (trip) => this.setUnknownCommit({ trip, onRecovered }),
+      beforeSave,
       release: () => {
         if (this.persistedController === controller) {
           this.persistedController = null;
@@ -341,11 +336,28 @@ export class TripEditController extends TripEditCommands {
     });
   }
 
+  private publishCanonical(trip: Trip): void {
+    this.confirmedTrip = trip;
+    this.lastSavedRevision = ++this.revision;
+    this.store.setState({ trip, status: 'ready', error: null });
+  }
+
   protected dispatch(command: TripCommand): Promise<boolean> {
-    if (this.destroyed || this.persistedController || this.unknownCommit) {
+    if (!this.canEdit) {
       return Promise.resolve(false);
     }
     return this.completeLocalChange(this.commandDispatcher.execute(command));
+  }
+
+  private get canEdit(): boolean {
+    const { status } = this.store.getState();
+    return (
+      !this.destroyed &&
+      !this.persistedController &&
+      !this.unknownCommit &&
+      status !== 'conflict' &&
+      status !== 'unavailable'
+    );
   }
 
   private completeLocalChange(execution: Promise<boolean>): Promise<boolean> {
@@ -354,7 +366,7 @@ export class TripEditController extends TripEditCommands {
         return false;
       }
       this.revision += 1;
-      this.queueAutosave();
+      this.scheduleAutosave();
       return true;
     });
     this.commandCompletion = completion.then(() => undefined);
@@ -367,20 +379,6 @@ export class TripEditController extends TripEditCommands {
     }
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
-  }
-
-  private queueAutosave(): void {
-    if (this.debouncedAutosave) {
-      this.scheduleAutosave();
-      return;
-    }
-
-    this.clearAutosaveTimer();
-    if (this.pending) {
-      this.flushAfterPending = true;
-      return;
-    }
-    void this.startSave();
   }
 
   private scheduleAutosave(): void {
@@ -404,7 +402,7 @@ export class TripEditController extends TripEditCommands {
     if (this.persistedCompletion) {
       return this.persistedCompletion;
     }
-    if (this.destroyed || this.unknownCommit) {
+    if (!this.canEdit) {
       return Promise.resolve(false);
     }
     if (this.pendingPromise) {
@@ -416,31 +414,35 @@ export class TripEditController extends TripEditCommands {
     const pending: PendingSave = {
       controller: new AbortController(),
       revision: this.revision,
+      trip: current.trip,
+      base: this.confirmedTrip,
     };
     this.pending = pending;
     this.store.setState({ ...current, status: 'saving', error: null });
-    const promise = this.runSave(pending, createTripInput(current.trip));
+    const promise = this.runSave(pending);
     this.pendingPromise = promise;
     return promise;
   }
 
-  private runSave(pending: PendingSave, input: TripInput): Promise<boolean> {
-    return runTripSave(pending, input, {
+  private runSave(pending: PendingSave): Promise<boolean> {
+    return runTripSave(pending, {
       repository: this.repository,
       store: this.store,
-      tripId: this.tripId,
       isCurrent: () =>
         !this.destroyed &&
         this.pending === pending &&
         !pending.controller.signal.aborted,
       getRevision: () => this.revision,
-      markSaved: (revision) => {
-        this.lastSavedRevision = Math.max(this.lastSavedRevision, revision);
+      markSaved: (trip, idChanges) => {
+        this.confirmedTrip = trip;
+        this.lastSavedRevision = pending.revision;
+        this.commandDispatcher.remapHistoryIds(idChanges);
       },
-      stopFlushing: () => {
+      onConflict: () => {
+        this.clearAutosaveTimer();
         this.flushAfterPending = false;
+        this.commandDispatcher.resetHistory();
       },
-      resetHistory: () => this.commandDispatcher.resetHistory(),
       release: () => {
         if (this.pending === pending) {
           this.pending = null;

@@ -1,5 +1,6 @@
 import {
   API_ROUTES,
+  CHAT_TOOL_PROGRESS_ACCEPT,
   chatRequestSchema,
   chatStreamEventSchema,
   readSseData,
@@ -12,9 +13,9 @@ import {
   notifyBillingChanged,
   withBillingMode,
 } from '@/shared/api/billingContext';
-import { readBillingError } from '@/shared/api/billingErrors';
 import { throwIfExternalApiDisabled } from '@/shared/api/externalApiDisabled';
 import { L } from '@/shared/i18n';
+import { ChatResponseError } from './chatResponseError';
 
 export async function streamChat(
   request: ChatRequest,
@@ -23,11 +24,12 @@ export async function streamChat(
 ): Promise<ChatResponse> {
   const timeout = AbortSignal.timeout(145000);
   try {
-    const response = await fetch(withBillingMode(API_ROUTES.chatStream), {
+    const path = `${API_ROUTES.chatStream}?destinationKnowledge=1`;
+    const response = await fetch(withBillingMode(path), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
+        Accept: CHAT_TOOL_PROGRESS_ACCEPT,
         ...billingHeaders(),
       },
       body: JSON.stringify(chatRequestSchema.parse(request)),
@@ -36,10 +38,7 @@ export async function streamChat(
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => null);
       throwIfExternalApiDisabled(body);
-      throw new Error(
-        readBillingError(body) ??
-          L('errors:chat.error.answerCouldNotBeRetrievedTry'),
-      );
+      throw new ChatResponseError(body);
     }
     if (
       !response.body ||
@@ -51,10 +50,7 @@ export async function streamChat(
       signal.throwIfAborted();
       const event = chatStreamEventSchema.parse(JSON.parse(data));
       if (event.type === 'error') {
-        throw new Error(
-          readBillingError({ error: event }) ??
-            L('errors:chat.error.answerCouldNotBeRetrievedTry'),
-        );
+        throw new ChatResponseError({ error: event });
       }
       onEvent(event);
       if (event.type === 'complete') {

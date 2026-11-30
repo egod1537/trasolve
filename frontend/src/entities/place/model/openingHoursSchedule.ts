@@ -1,5 +1,11 @@
 import type { PlaceOpeningHours, PlaceOpeningSchedule } from '@trasolve/shared';
-import { calendarDay, getParts } from './openingHoursClock';
+import {
+  calendarDay,
+  getParts,
+  getPeriodDuration,
+  isAlwaysOpen,
+  MINUTES_PER_WEEK,
+} from './openingHoursClock';
 
 /** Missing periods are unknown; an explicit empty array means closed. */
 export function selectOpeningSchedule(
@@ -13,9 +19,25 @@ export function selectOpeningSchedule(
     hours.current?.periods !== undefined &&
     currentScheduleApplies(hours, reference)
   ) {
-    return hours.current;
+    return isAlwaysOpen(hours.regular) && coversFullWeek(hours.current)
+      ? hours.regular
+      : hours.current;
   }
   return hours.regular?.periods !== undefined ? hours.regular : undefined;
+}
+
+function coversFullWeek(schedule: PlaceOpeningSchedule): boolean {
+  const period = schedule.periods?.[0];
+  if (
+    schedule.periods?.length !== 1 ||
+    !period?.open.date ||
+    !period.close?.date ||
+    schedule.nextCloseTime
+  ) {
+    return false;
+  }
+  // The provider's current-hours window covers seven days through 23:59.
+  return (getPeriodDuration(period) ?? 0) >= MINUTES_PER_WEEK - 1;
 }
 
 function currentScheduleApplies(

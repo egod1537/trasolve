@@ -4,6 +4,7 @@ import {
   useId,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from 'react';
 import { ANALYTICS_SCREENS, ANALYTICS_TARGETS } from '@trasolve/shared';
@@ -13,11 +14,9 @@ import { AccountSettingsModal } from '@/features/auth/ui/AccountSettingsModal';
 import { TokenBalanceControl, useBilling } from '@/features/billing';
 import { PreferencesModal } from '@/features/preferences';
 import { useL } from '@/shared/i18n';
+import { hasOpenDialog, isWithinTopDialog } from '@/shared/ui/Dialog';
 import { trackEvent } from '@/shared/analytics';
-
-function initialOf(name: string): string {
-  return name.trim().slice(0, 1).toUpperCase() || '?';
-}
+import { ProfileAvatar } from './ProfileAvatar';
 
 function Icon({ children }: { children: ReactNode }) {
   return (
@@ -85,11 +84,13 @@ function PersonIcon() {
 
 type Props = {
   onOpenTripPicker: () => void;
+  onBeforeLeave?: () => Promise<void>;
   showTokens?: boolean;
 };
 
 export function MapUserControls({
   onOpenTripPicker,
+  onBeforeLeave,
   showTokens = true,
 }: Props) {
   const billing = useBilling();
@@ -99,16 +100,28 @@ export function MapUserControls({
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [departureError, setDepartureError] = useState<
+    'save' | 'logout' | null
+  >(null);
+  const departurePending = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const profileButtonRef = useRef<HTMLButtonElement>(null);
   const profileMenuId = useId();
 
   const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
   const profileMenuVisible =
     profileMenuOpen || (authNotice !== null && authNotice !== dismissedNotice);
-  const closeProfileMenu = useCallback(() => {
-    setProfileMenuOpen(false);
-    setDismissedNotice(authNotice);
-  }, [authNotice]);
+  const closeProfileMenu = useCallback(
+    (restoreFocus = false) => {
+      setProfileMenuOpen(false);
+      setDismissedNotice(authNotice);
+      setDepartureError(null);
+      if (restoreFocus) {
+        profileButtonRef.current?.focus({ preventScroll: true });
+      }
+    },
+    [authNotice],
+  );
 
   useEffect(() => {
     if (!profileMenuVisible) {
@@ -123,11 +136,15 @@ export function MapUserControls({
       }
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        (hasOpenDialog() && !isWithinTopDialog(rootRef.current))
+      ) {
         return;
       }
       event.preventDefault();
-      closeProfileMenu();
+      closeProfileMenu(true);
     };
     document.addEventListener('pointerdown', closeOnOutsidePointerDown);
     document.addEventListener('keydown', closeOnEscape);
@@ -137,19 +154,52 @@ export function MapUserControls({
     };
   }, [profileMenuVisible, closeProfileMenu]);
 
-  const handleLogout = async () => {
-    setLoggingOut(true);
+  const leaveWorkspace = async (destination: 'home' | 'logout') => {
+    if (departurePending.current) {
+      return;
+    }
+    departurePending.current = true;
+    setLoggingOut(destination === 'logout');
+    setDepartureError(null);
+    let failure: 'save' | 'logout' = 'save';
     try {
-      await logout();
+      await onBeforeLeave?.();
+      if (destination === 'logout') {
+        failure = 'logout';
+        await logout();
+      }
       window.location.assign('/');
-    } finally {
-      setLoggingOut(false);
       closeProfileMenu();
       setAccountSettingsOpen(false);
       setPreferencesOpen(false);
+    } catch {
+      setDepartureError(failure);
+    } finally {
+      departurePending.current = false;
+      setLoggingOut(false);
     }
   };
 
+  const goHome = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.button !== 0 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      closeProfileMenu();
+      return;
+    }
+    event.preventDefault();
+    void leaveWorkspace('home');
+  };
+  const errorMessage =
+    departureError === 'save'
+      ? L('map:tripEditController.runSave.error.failedSaveTrip')
+      : departureError === 'logout'
+        ? L('map:layerBulkActionBar.text.taskFailed')
+        : null;
   const user = state.status === 'signed-in' ? state.user : null;
   const displayName = user ? (user.name ?? user.email ?? user.id) : null;
   const profileLabel = user
@@ -180,6 +230,7 @@ export function MapUserControls({
       )}
       <span className="map-user-control-anchor">
         <button
+          ref={profileButtonRef}
           type="button"
           className="map-profile-button"
           aria-label={profileLabel}
@@ -199,16 +250,12 @@ export function MapUserControls({
           }}
         >
           {user ? (
-            user.pictureUrl ? (
-              <img
-                className="map-profile-avatar-image"
-                src={user.pictureUrl}
-                alt=""
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              initialOf(displayName ?? '?')
-            )
+            <ProfileAvatar
+              displayName={displayName ?? '?'}
+              pictureUrl={user.pictureUrl}
+              demo={user.demo}
+              imageClassName="map-profile-avatar-image"
+            />
           ) : (
             <PersonIcon />
           )}
@@ -222,15 +269,11 @@ export function MapUserControls({
             {state.status === 'signed-in' ? (
               <div className="map-profile-menu-header">
                 <span className="map-profile-menu-avatar" aria-hidden="true">
-                  {state.user.pictureUrl ? (
-                    <img
-                      src={state.user.pictureUrl}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    initialOf(displayName ?? '?')
-                  )}
+                  <ProfileAvatar
+                    displayName={displayName ?? '?'}
+                    pictureUrl={state.user.pictureUrl}
+                    demo={state.user.demo}
+                  />
                 </span>
                 <span className="map-profile-menu-identity">
                   <span className="map-profile-menu-name">{displayName}</span>
@@ -240,16 +283,16 @@ export function MapUserControls({
                 </span>
               </div>
             ) : null}
-            {authNotice && (
+            {(errorMessage || authNotice) && (
               <p className="map-profile-menu-notice" role="alert">
-                {authNotice}
+                {errorMessage ?? authNotice}
               </p>
             )}
             <a
               className="map-user-menu-item"
               role="menuitem"
               href="/"
-              onClick={() => setProfileMenuOpen(false)}
+              onClick={goHome}
             >
               <HomeIcon />
               <span>{L('auth:mapUserControls.text.goHome')}</span>
@@ -259,7 +302,7 @@ export function MapUserControls({
               className="map-user-menu-item"
               role="menuitem"
               onClick={() => {
-                closeProfileMenu();
+                closeProfileMenu(true);
                 onOpenTripPicker();
               }}
             >
@@ -278,7 +321,7 @@ export function MapUserControls({
                   screen: ANALYTICS_SCREENS.mapWorkspace,
                   target: ANALYTICS_TARGETS.preferencesOpen,
                 });
-                closeProfileMenu();
+                closeProfileMenu(true);
                 setPreferencesOpen(true);
               }}
             >
@@ -293,7 +336,7 @@ export function MapUserControls({
                   className="map-user-menu-item"
                   role="menuitem"
                   onClick={() => {
-                    closeProfileMenu();
+                    closeProfileMenu(true);
                     setAccountSettingsOpen(true);
                   }}
                 >
@@ -307,7 +350,7 @@ export function MapUserControls({
                   className="map-user-menu-item is-danger"
                   role="menuitem"
                   disabled={loggingOut}
-                  onClick={() => void handleLogout()}
+                  onClick={() => void leaveWorkspace('logout')}
                 >
                   <LogoutIcon />
                   <span>
@@ -338,12 +381,16 @@ export function MapUserControls({
         <AccountSettingsModal
           user={state.user}
           loggingOut={loggingOut}
+          logoutError={errorMessage}
           onClose={() => setAccountSettingsOpen(false)}
-          onLogout={() => void handleLogout()}
+          onLogout={() => void leaveWorkspace('logout')}
         />
       )}
       {preferencesOpen && (
-        <PreferencesModal onClose={() => setPreferencesOpen(false)} />
+        <PreferencesModal
+          onClose={() => setPreferencesOpen(false)}
+          onBeforeReload={onBeforeLeave}
+        />
       )}
     </div>
   );

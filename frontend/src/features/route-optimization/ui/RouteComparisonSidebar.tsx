@@ -78,7 +78,7 @@ export function RouteComparisonSidebar({ comparison, sidebarRef }: Props) {
                   variant="compact"
                   time={place.time}
                   visitDurationMinutes={
-                    place.preferredDurationMinutes ?? place.visitDurationMinutes
+                    place.visitDurationMinutes ?? place.preferredDurationMinutes
                   }
                   readOnly
                 />

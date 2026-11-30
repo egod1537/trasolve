@@ -1,6 +1,8 @@
 import {
   type ChatMessage,
   type ChatRequest,
+  type ChatResponse,
+  type ChatToolProgress,
   type ChatWebImage,
 } from '@trasolve/shared';
 
@@ -15,21 +17,31 @@ export type ChatRequestPreamble = {
 export type ChatSessionOptions = {
   open: boolean;
   persistenceKey?: string;
-  getRequestPreamble?: (userRequest: string) => Promise<ChatRequestPreamble>;
+  getRequestPreamble?: (
+    userRequest: string,
+    previousUserRequest?: string,
+  ) => Promise<ChatRequestPreamble>;
   model?: string;
   onGeneratingChange?: (generating: boolean) => void;
   onUnreadPreviewsChange?: (previews: MapAiUnreadPreview[]) => void;
+};
+
+export type ChatSubmissionResult = ChatResponse & {
+  toolProgress?: readonly ChatToolProgress[];
 };
 
 export type UiChatMessage = ChatMessage & {
   id: string;
   createdAt: number;
   unread: boolean;
+  awaitingResponse?: true;
   requestContent?: string | null;
   /** Opaque context captured when the request for this answer was sent. */
   requestContext?: string;
+  placeRecommendations?: import('@trasolve/shared').ChatResponse['placeRecommendations'];
   followUps?: string[];
   summary?: string;
+  toolProgress?: readonly ChatToolProgress[];
   webImages?: ChatWebImage[];
 };
 
@@ -53,8 +65,10 @@ export type ChatThread = {
   messages: UiChatMessage[];
   updatedAt: number;
   archived: boolean;
-  error: string | null;
+  error: ChatThreadError | null;
 };
+
+export type ChatThreadError = { message: string; code?: string };
 
 export type PersistedProductChat = {
   messages: UiChatMessage[];

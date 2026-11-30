@@ -11,6 +11,8 @@ import { formatDistance, formatDuration } from '@/shared/lib/routePresentation';
 import type { EditCommandContext } from './editCommands';
 import type { CommandHandlers } from './commandRuntime';
 import { resolveDay, resolvePlace } from './commandTargets';
+import { createAddPlaceCommand } from '../command/tripCommands';
+import { applyWorkspaceEdit } from './applyWorkspaceEdit';
 export type NetworkCommandState = {
   suggestions: readonly PlaceAutocompleteSuggestion[];
   routes: readonly MapRoute[];
@@ -80,7 +82,7 @@ export function createNetworkCommands(
       guard(signal);
       return { data: found, handoff: true };
     },
-    'place add': async (a, signal) => {
+    'place add': async (a, signal, execution) => {
       const target = resolveDay(ctx.trip, a.day, ctx.ui.selectedDayId);
       const selection =
         a.result === undefined ? null : state.suggestions[Number(a.result) - 1];
@@ -102,22 +104,18 @@ export function createNetworkCommands(
           ? await getPlace(selection.placeId, { signal })
           : await lookup(String(a.query), signal);
       guard(signal);
-      if (
-        !(await ctx.controller.addPlace(
-          target.id,
-          createTripPlaceFromGooglePlace(found),
-        ))
-      ) {
-        throw new Error('CHANGE_REJECTED');
-      }
-      return {
-        data: {
-          place: found.name,
-          day: target.title,
-          applied: true,
-          saved: false,
-        },
-      };
+      const command = createAddPlaceCommand(
+        target.id,
+        createTripPlaceFromGooglePlace(found),
+      );
+      return applyWorkspaceEdit(
+        ctx.controller,
+        ctx.trip,
+        command,
+        signal,
+        execution,
+        { place: found.name, day: target.title },
+      );
     },
     'map goto': async (a, signal) => {
       const location = await locate(String(a.place), signal);

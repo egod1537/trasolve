@@ -2,8 +2,21 @@ import {
   reportTripPlanDiagnostic,
   type TripPlanDiagnosticSink,
 } from './TripCommandPlanDiagnostics';
+import {
+  createTripPlanPlaceRequests,
+  type TripPlanPlaceRequests,
+} from './TripCommandPlanPlaceRequests';
+import type { TripPlanPlaceResolution } from './TripCommandPlanPlaceLookup';
 import { resolvePlanDestination } from './TripCommandPlanDestination';
-import { validateRequestedTripDayTotal } from './TripCommandPlanDayCount';
+import type { RequestedDestination } from './TripCommandPlanRequestedDestination';
+import {
+  intentConflict,
+  validateRequestedTripDayTotal,
+} from './TripCommandPlanDayCount';
+import {
+  explicitDayScope,
+  permitsPlaceRemoval,
+} from './TripCommandPlanIntentEvidence';
 import {
   reconcileDayRouteSegments,
   tripCommandPlanSchema,
@@ -18,14 +31,12 @@ import type {
   PersistedBatchOutcome,
   TripEditController,
 } from '@/features/map-workspace/controller/TripEditController';
+import type { PersistedBatchOptions } from '../controller/persistedTripBatch';
 import {
   adaptTripCommandPlanOperation,
   getTripCommandPlanResultKind,
 } from '@/features/map-workspace/ai-command/TripCommandPlanAdapter';
-import {
-  normalizeTripCommandPlanError,
-  TripCommandPlanError,
-} from '@/features/map-workspace/ai-command/TripCommandPlanError';
+import { normalizeTripCommandPlanError } from '@/features/map-workspace/ai-command/TripCommandPlanError';
 import { serializeTripCommandPlanState } from '@/features/map-workspace/ai-command/TripCommandPlanFingerprint';
 import {
   computeTripCommandPlanDiff,
@@ -87,9 +98,13 @@ export type ExecutePreparedTripCommandPlanResult =
 
 export type PrepareTripCommandPlanOptions = {
   userRequest?: string;
+  previousUserRequest?: string;
+  followUpDestination?: RequestedDestination;
   selectedPlaceIds?: readonly string[];
   signal?: AbortSignal;
   onDiagnostic?: TripPlanDiagnosticSink;
+  choosePlace?: TripPlanPlaceResolution['choosePlace'];
+  placeRequests?: TripPlanPlaceRequests;
 };
 
 export async function prepareTripCommandPlan(
@@ -127,7 +142,7 @@ export async function prepareTripCommandPlan(
   try {
     options.signal?.throwIfAborted();
     const initialTrip = tripSchema.parse(structuredClone(currentTrip));
-    await validateBase(plan, initialTrip);
+    await validateBase(plan, initialTrip, options.onDiagnostic);
     options.signal?.throwIfAborted();
     const selectedPlaceIds = validateSelection(
       options.selectedPlaceIds ?? [],
@@ -138,12 +153,18 @@ export async function prepareTripCommandPlan(
       initialTrip,
       options.userRequest,
       options.onDiagnostic,
+      options.previousUserRequest,
     );
+    const placeRequests =
+      options.placeRequests ?? createTripPlanPlaceRequests(options.signal);
     const destination = await resolvePlanDestination(
       plan,
+      placeRequests,
       options.userRequest,
-      options.signal,
       options.onDiagnostic,
+      options.followUpDestination,
+      options.previousUserRequest,
+      options.choosePlace,
     );
     const stepIndexes = createStepIndexes(plan);
     const stepResultKinds = new Map<
@@ -160,26 +181,6 @@ export async function prepareTripCommandPlan(
       TripCommandPlanResultBinding
     >();
     const commands: TripCommand[] = [];
-    // The schema keeps visit and preferred durations in sync, so any later
-    // different duration for the same resolved place would silently win.
-    const durationEdits = new Map<string, number>();
-    const claimDuration = (
-      placeId: string,
-      minutes: number,
-      stepId: TripCommandPlanStepId,
-    ) => {
-      const previous = durationEdits.get(placeId);
-      if (previous !== undefined && previous !== minutes) {
-        throw new TripCommandPlanError(
-          'unsafe_operation',
-          L(
-            'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.preparedTravelCommandCannotBeSafely',
-          ),
-          stepId,
-        );
-      }
-      durationEdits.set(placeId, minutes);
-    };
     let workingTrip = structuredClone(initialTrip);
 
     for (const [stepIndex, operation] of plan.operations.entries()) {
@@ -194,51 +195,38 @@ export async function prepareTripCommandPlan(
         stepIndex,
         stepId: operation.stepId,
       };
-      // One add operation can explicitly request incompatible simultaneous
-      // durations. Sequential edits retain the domain's last-wins behavior.
-      if (
-        operation.op === 'add_place' &&
-        operation.visitDurationMinutes !== undefined &&
-        operation.preferredDurationMinutes !== undefined &&
-        operation.visitDurationMinutes !== operation.preferredDurationMinutes
-      ) {
-        throw new TripCommandPlanError(
-          'unsafe_operation',
-          L(
-            'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.preparedTravelCommandCannotBeSafely',
-          ),
-          operation.stepId,
-        );
+      if (operation.op === 'remove_place') {
+        const placeId = resolveTripCommandPlanPlace(operation.place, context);
+        const target = workingTrip.days
+          .flatMap((day) => day.places)
+          .find(({ id }) => id === placeId);
+        if (
+          target &&
+          !permitsPlaceRemoval(
+            options.userRequest,
+            options.previousUserRequest,
+            target.name,
+            operation.place.kind === 'selection',
+            plan.operations.some(({ op }) => op === 'add_place'),
+          )
+        ) {
+          throw intentConflict();
+        }
       }
-      if (
-        operation.op === 'set_visit_duration' ||
-        operation.op === 'set_preferred_duration'
-      ) {
-        claimDuration(
-          resolveTripCommandPlanPlace(operation.place, context),
-          operation.minutes,
-          operation.stepId,
-        );
-      }
-      const adapted = await adaptTripCommandPlanOperation(
-        operation,
-        context,
-        options.signal,
+      const adapted = await adaptTripCommandPlanOperation(operation, context, {
+        requests: placeRequests,
+        signal: options.signal,
         destination,
-        (event) =>
+        userRequest: options.userRequest,
+        previousUserRequest: options.previousUserRequest,
+        choosePlace: options.choosePlace,
+        onDiagnostic: (event) =>
           reportTripPlanDiagnostic(options.onDiagnostic, {
             ...event,
             operationOrdinal: stepIndex + 1,
           }),
-      );
+      });
       options.signal?.throwIfAborted();
-      if (operation.op === 'add_place' && adapted.result?.kind === 'place') {
-        const minutes =
-          operation.visitDurationMinutes ?? operation.preferredDurationMinutes;
-        if (minutes !== undefined) {
-          claimDuration(adapted.result.id, minutes, operation.stepId);
-        }
-      }
       for (const command of adapted.commands) {
         workingTrip = applyCommandForPreflight(workingTrip, command);
         commands.push(command);
@@ -248,6 +236,7 @@ export async function prepareTripCommandPlan(
       }
     }
 
+    validateDayScope(initialTrip, workingTrip, options.userRequest);
     const baseState = serializeTripCommandPlanState(initialTrip);
     const diff = computeTripCommandPlanDiff(initialTrip, workingTrip);
     const risk = computeTripCommandPlanRisk(plan);
@@ -277,10 +266,15 @@ export async function prepareTripCommandPlan(
       }),
     };
   } catch (cause) {
-    return {
-      success: false,
-      error: normalizeTripCommandPlanError(cause),
-    };
+    const error = normalizeTripCommandPlanError(cause);
+    if (error.code === 'internal_error' && !options.signal?.aborted) {
+      reportTripPlanDiagnostic(options.onDiagnostic, {
+        stage: 'plan',
+        outcome: 'rejected',
+        reason: 'prepare_error',
+      });
+    }
+    return { success: false, error };
   }
 }
 
@@ -288,7 +282,7 @@ export async function executePreparedTripCommandPlan(
   prepared: PreparedTripCommandPlan,
   currentTrip: Trip,
   controller: TripEditController,
-  options: { persist?: boolean } = {},
+  options: PersistedBatchOptions & { persist?: boolean } = {},
 ): Promise<ExecutePreparedTripCommandPlanResult> {
   if (
     currentTrip.id !== prepared.tripId ||
@@ -320,6 +314,7 @@ export async function executePreparedTripCommandPlan(
   }
   const outcome = await controller.executePersistedBatchDetailed(
     prepared.commands,
+    options,
   );
   if (outcome === 'committed') {
     return { success: true };
@@ -345,6 +340,31 @@ export async function executePreparedTripCommandPlan(
                   ),
           },
   };
+}
+
+function validateDayScope(
+  before: Trip,
+  after: Trip,
+  request: string | undefined,
+) {
+  const { only, firstUnchanged } = explicitDayScope(request);
+  if (!only && !firstUnchanged) {
+    return;
+  }
+  const changed = before.days.some((day, index) => {
+    const protectedDay =
+      (firstUnchanged && index === 0) || (only && index + 1 !== only);
+    const next = after.days[index];
+    return (
+      protectedDay &&
+      (!next ||
+        serializeTripCommandPlanState({ ...before, days: [day] }) !==
+          serializeTripCommandPlanState({ ...before, days: [next] }))
+    );
+  });
+  if (changed || (only && after.days.length !== before.days.length)) {
+    throw intentConflict();
+  }
 }
 
 function applyCommandForPreflight(trip: Trip, command: TripCommand): Trip {

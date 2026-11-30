@@ -5,7 +5,8 @@ import {
   type TripCommandPlanContext,
 } from '@/features/map-workspace/ai-command/TripCommandPlanContext';
 
-type ContextSection = 'days' | 'places' | 'polylines' | 'selection';
+type ContextSection =
+  'days' | 'places' | 'placeMemos' | 'polylines' | 'selection';
 
 type ContextPiece =
   | Readonly<{ section: 'trip'; value: object }>
@@ -24,9 +25,8 @@ const RESERVED_PART_LABEL = 'Trip context part 99/99\n';
  * form when the original is too long) is used whenever it fits, so every trip
  * that works today produces exactly the same message. Only when even the
  * compact form exceeds one message, the context is split into several system
- * messages, each within the shared message limit. Nothing is truncated or
- * dropped: if a single row cannot fit in a message by itself, `null` is
- * returned and the caller must refuse to send instead of sending less.
+ * messages, each within the shared message limit. An oversized memo is
+ * sent as ordered chunks keyed by its place ID.
  */
 export function createTripCommandPlanSystemMessages(
   context: TripCommandPlanContext,
@@ -41,14 +41,17 @@ export function createTripCommandPlanSystemMessages(
     return null;
   }
   const total = parts.length;
-  // One instruction message plus the parts, leaving room for at least one
-  // conversation message in the same request.
-  if (1 + total > CHAT_LIMITS.messages - 1) {
+  const instructions = `Current tripContext is split into ${total} following system messages labelled "Trip context part i/${total}". Combine the sections from all parts. Rows keep their exact id strings. To reconstruct a place memo, concatenate the placeMemos text chunks with that placeId in ascending part order, with no separator.`;
+  const combined = `${TRIP_COMMAND_PLAN_SYSTEM_PROMPT}\n\n${instructions}`;
+  const prelude =
+    combined.length <= CHAT_LIMITS.messageLength
+      ? [combined]
+      : [TRIP_COMMAND_PLAN_SYSTEM_PROMPT, instructions];
+  if (prelude.length + total >= CHAT_LIMITS.messages) {
     return null;
   }
-  const instructions = `${TRIP_COMMAND_PLAN_SYSTEM_PROMPT}\nCurrent tripContext is split into ${total} following system messages labelled "Trip context part i/${total}". Each is a JSON object holding some of: trip, days, places, polylines, selection (a missing section has no rows). Together they are one tripContext. Rows keep their exact inline id strings; plans must use those exact ID strings.`;
   const messages = [
-    instructions,
+    ...prelude,
     ...parts.map(
       (part, index) =>
         `Trip context part ${index + 1}/${total}\n${JSON.stringify(part)}`,
@@ -65,7 +68,7 @@ function listPieces(context: TripCommandPlanContext): ContextPiece[] {
   return [
     { section: 'trip', value: context.trip },
     ...context.days.map((value) => ({ section: 'days' as const, value })),
-    ...context.places.map((value) => ({ section: 'places' as const, value })),
+    ...context.places.flatMap(listPlacePieces),
     ...context.polylines.map((value) => ({
       section: 'polylines' as const,
       value,
@@ -75,6 +78,30 @@ function listPieces(context: TripCommandPlanContext): ContextPiece[] {
       value,
     })),
   ];
+}
+
+function listPlacePieces(
+  place: TripCommandPlanContext['places'][number],
+): ContextPiece[] {
+  if (fits({ places: [place] }) || place.memo === undefined) {
+    return [{ section: 'places', value: place }];
+  }
+  const { memo, ...placeFields } = place;
+  const pieces: ContextPiece[] = [{ section: 'places', value: placeFields }];
+  const glyphs = Array.from(memo);
+  // A single code point can take six characters after JSON escaping.
+  const chunkSize = 600;
+  for (let offset = 0; offset < glyphs.length; offset += chunkSize) {
+    pieces.push({
+      section: 'placeMemos',
+      value: {
+        placeId: place.id,
+        part: 1 + offset / chunkSize,
+        text: glyphs.slice(offset, offset + chunkSize).join(''),
+      },
+    });
+  }
+  return pieces;
 }
 
 function withPiece(part: ContextPart, piece: ContextPiece): ContextPart {

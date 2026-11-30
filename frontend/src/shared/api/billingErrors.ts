@@ -36,11 +36,18 @@ export function billingErrorMessage(code: unknown): string | null {
 }
 
 export function readBillingError(body: unknown): string | null {
+  return billingErrorMessage(readBillingErrorCode(body));
+}
+
+export function readBillingErrorCode(body: unknown): string | null {
   if (!body || typeof body !== 'object' || !('error' in body)) {
     return null;
   }
   const error = body.error;
-  return error && typeof error === 'object' && 'code' in error
-    ? billingErrorMessage(error.code)
+  return error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    typeof error.code === 'string'
+    ? error.code
     : null;
 }

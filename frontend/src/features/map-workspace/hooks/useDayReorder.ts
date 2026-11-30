@@ -9,6 +9,10 @@ import {
   type RefObject,
 } from 'react';
 import type { TripDay } from '@/entities/trip';
+import {
+  isPointerInsideLayerList,
+  type LayerDragPoint,
+} from './layerDragBounds';
 
 const autoScrollEdge = 48;
 const maximumAutoScrollSpeed = 12;
@@ -31,14 +35,10 @@ type Options = {
 };
 
 function getTargetIndex(
-  container: HTMLElement | null,
+  container: HTMLElement,
   dayId: string,
   pointerY: number,
-): number | null {
-  if (!container) {
-    return null;
-  }
-
+): number {
   const rows = Array.from(
     container.querySelectorAll<HTMLElement>('.trip-day'),
   ).filter((row) => row.dataset.dayId !== dayId);
@@ -56,11 +56,7 @@ function getTargetIndex(
   return beforeIndex < 0 ? rows.length : beforeIndex;
 }
 
-function autoScroll(container: HTMLElement | null, pointerY: number): void {
-  if (!container) {
-    return;
-  }
-
+function autoScroll(container: HTMLElement, pointerY: number): void {
   const rect = container.getBoundingClientRect();
   let direction = 0;
   let intensity = 0;
@@ -94,7 +90,7 @@ export function useDayReorder({
 }: Options) {
   const [dragState, setDragState] = useState<DayDragState | null>(null);
   const dragStateRef = useRef<DayDragState | null>(null);
-  const pointerYRef = useRef(0);
+  const pointer = useRef<LayerDragPoint>({ clientX: 0, clientY: 0 });
   const capturedHandleRef = useRef<HTMLButtonElement | null>(null);
   const draggedElementRef = useRef<HTMLElement | null>(null);
   const frameRef = useRef(0);
@@ -141,7 +137,7 @@ export function useDayReorder({
       capturedHandleRef.current = event.currentTarget;
       draggedElementRef.current =
         event.currentTarget.closest<HTMLElement>('.trip-day');
-      pointerYRef.current = event.clientY;
+      pointer.current = { clientX: event.clientX, clientY: event.clientY };
       updateDragState({
         dayId,
         pointerId: event.pointerId,
@@ -166,7 +162,7 @@ export function useDayReorder({
       }
       event.preventDefault();
       event.stopPropagation();
-      pointerYRef.current = event.clientY;
+      pointer.current = { clientX: event.clientX, clientY: event.clientY };
     },
     [],
   );
@@ -180,18 +176,14 @@ export function useDayReorder({
       event.preventDefault();
       event.stopPropagation();
 
-      const targetIndex = getTargetIndex(
-        scrollRef.current,
-        current.dayId,
-        event.clientY,
-      );
+      const list = scrollRef.current;
+      const targetIndex =
+        commit && isPointerInsideLayerList(list, event)
+          ? getTargetIndex(list, current.dayId, event.clientY)
+          : null;
       cancelDrag();
 
-      if (
-        commit &&
-        targetIndex !== null &&
-        targetIndex !== current.sourceIndex
-      ) {
+      if (targetIndex !== null && targetIndex !== current.sourceIndex) {
         onMoveDay(current.dayId, targetIndex);
       }
     },
@@ -261,26 +253,27 @@ export function useDayReorder({
         return;
       }
 
-      autoScroll(scrollRef.current, pointerYRef.current);
-      const targetIndex = getTargetIndex(
-        scrollRef.current,
-        current.dayId,
-        pointerYRef.current,
+      const list = scrollRef.current;
+      const position = pointer.current;
+      const inside = isPointerInsideLayerList(list, position);
+      if (inside) {
+        autoScroll(list, position.clientY);
+      }
+      const target = inside
+        ? getTargetIndex(list, current.dayId, position.clientY)
+        : null;
+      const next = {
+        ...current,
+        currentY: position.clientY,
+        targetIndex: target ?? current.sourceIndex,
+      };
+      dragStateRef.current = next;
+      draggedElementRef.current?.style.setProperty(
+        '--day-preview-offset',
+        `${next.currentY - next.startY}px`,
       );
-      if (targetIndex !== null) {
-        const next = {
-          ...current,
-          currentY: pointerYRef.current,
-          targetIndex,
-        };
-        dragStateRef.current = next;
-        draggedElementRef.current?.style.setProperty(
-          '--day-preview-offset',
-          `${next.currentY - next.startY}px`,
-        );
-        if (targetIndex !== current.targetIndex) {
-          setDragState(next);
-        }
+      if (next.targetIndex !== current.targetIndex) {
+        setDragState(next);
       }
       frameRef.current = requestAnimationFrame(updatePreview);
     };

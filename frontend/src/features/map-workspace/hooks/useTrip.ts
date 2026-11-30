@@ -1,4 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
+import type { Trip } from '@trasolve/shared';
 import type { TripEditController } from '@/features/map-workspace/controller/TripEditController';
 import type { MapWorkspaceMode } from '@/features/map-workspace/model/mapWorkspaceMode';
 import type { TripStore } from '@/features/map-workspace/store/TripStore';
@@ -9,6 +10,7 @@ export type TripContextValue =
       mode: 'edit';
       store: TripStore;
       controller: TripEditController;
+      onSelectTrip: (trip: Trip) => void;
     }
   | {
       mode: 'readonly';
@@ -30,12 +32,16 @@ export function useTripState() {
   return useSyncExternalStore(store.subscribe, store.getState, store.getState);
 }
 
-export function useTripEditController() {
+export function useEditTripSession() {
   const application = useApplication();
   if (application.mode !== 'edit') {
     throw new Error(L('map:useTrip.error.tripproviderRequired'));
   }
-  return application.controller;
+  return application;
+}
+
+export function useTripEditController() {
+  return useEditTripSession().controller;
 }
 
 export function useTripMode(): MapWorkspaceMode {

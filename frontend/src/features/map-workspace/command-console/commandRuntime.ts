@@ -14,17 +14,37 @@ export type CommandOutput = {
   handoff?: boolean;
   expectedTrip?: string;
 };
+export type RecoveredCommand =
+  | { status: 'success'; output: CommandOutput }
+  | { status: 'error'; error: string };
+export type CommandExecutionContext = {
+  confirmEdit: boolean;
+  reportRecovery: (result: RecoveredCommand) => void;
+};
+type CommandVerification = () => Promise<void>;
+
+export class UnconfirmedCommandError extends Error {
+  public constructor(
+    message: string,
+    public readonly verify: CommandVerification,
+  ) {
+    super(message);
+  }
+}
+
 export type CommandHandler = (
   args: WorkspaceCommandRequest['args'],
   signal: AbortSignal,
+  execution?: CommandExecutionContext,
 ) => CommandOutput | Promise<CommandOutput>;
 export type CommandHandlers = Record<string, CommandHandler>;
 export type CommandRecord = {
   id: number;
   request: WorkspaceCommandRequest;
-  status: 'running' | 'success' | 'error' | 'cancelled';
+  status: 'running' | 'success' | 'error' | 'cancelled' | 'unconfirmed';
   output?: CommandOutput;
   error?: string;
+  verify?: CommandVerification;
 };
 export function createCommandRuntime() {
   const bindings = new Map<
@@ -42,6 +62,11 @@ export function createCommandRuntime() {
       listener();
     }
   };
+  const replaceRecord = (record: CommandRecord) => {
+    records = records.map((current) =>
+      current.id === record.id ? record : current,
+    );
+  };
   return {
     getSnapshot: () => records,
     guardNavigation(guard: () => Promise<boolean>) {
@@ -52,9 +77,9 @@ export function createCommandRuntime() {
         }
       };
     },
-    async beforeNavigate() {
+    async beforeNavigate(failureMessage = 'SAVE_NOT_CONFIRMED') {
       if (departureGuard && !(await departureGuard())) {
-        throw new Error('SAVE_NOT_CONFIRMED');
+        throw new Error(failureMessage);
       }
     },
     subscribe(listener: () => void) {
@@ -84,7 +109,15 @@ export function createCommandRuntime() {
     },
     async execute(
       input: WorkspaceCommandRequest,
-      signal?: AbortSignal,
+      {
+        signal,
+        confirmEdit = false,
+        onRecovered,
+      }: {
+        signal?: AbortSignal;
+        confirmEdit?: boolean;
+        onRecovered?: (result: RecoveredCommand) => void;
+      } = {},
     ): Promise<CommandOutput> {
       const request = validateWorkspaceCommand(input);
       if (request.name === 'ai stop') {
@@ -110,25 +143,39 @@ export function createCommandRuntime() {
       const id = ++nextId;
       records = [...records.slice(-19), { id, request, status: 'running' }];
       publish();
+      const reportRecovery = (result: RecoveredCommand) => {
+        if (combined.aborted) {
+          return;
+        }
+        replaceRecord({ id, request, ...result });
+        publish();
+        onRecovered?.(result);
+      };
       try {
         combined.throwIfAborted();
-        const output = await binding.handler(request.args, combined);
+        const output = await binding.handler(request.args, combined, {
+          confirmEdit,
+          reportRecovery,
+        });
         combined.throwIfAborted();
-        records = records.map((r) =>
-          r.id === id ? { ...r, status: 'success', output } : r,
-        );
+        replaceRecord({ id, request, status: 'success', output });
         return output;
       } catch (error) {
-        records = records.map((r) =>
-          r.id === id
-            ? {
-                ...r,
-                status: combined.aborted ? 'cancelled' : 'error',
-                error:
-                  error instanceof Error ? error.message : 'COMMAND_FAILED',
-              }
-            : r,
-        );
+        const verify =
+          !combined.aborted && error instanceof UnconfirmedCommandError
+            ? error.verify
+            : undefined;
+        replaceRecord({
+          id,
+          request,
+          status: combined.aborted
+            ? 'cancelled'
+            : verify
+              ? 'unconfirmed'
+              : 'error',
+          error: error instanceof Error ? error.message : 'COMMAND_FAILED',
+          verify,
+        });
         throw error;
       } finally {
         if (active === execution) {

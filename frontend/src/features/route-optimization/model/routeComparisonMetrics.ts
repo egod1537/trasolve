@@ -17,7 +17,7 @@ function betweenPlaceMinutes(places: readonly TripPlace[]): number | null {
     const start = clockMinutes(previous.time);
     const end = clockMinutes(places[index]!.time);
     const stay =
-      previous.preferredDurationMinutes ?? previous.visitDurationMinutes;
+      previous.visitDurationMinutes ?? previous.preferredDurationMinutes;
     if (
       start === null ||
       end === null ||
@@ -71,48 +71,4 @@ export function getRouteComparisonMetrics(data: RouteComparisonData) {
         ? beforeMeters - afterMeters
         : null,
   };
-}
-
-/** Geometric change between displayed orders of the same stops, including illustrations. */
-export function getRouteDistanceChange(
-  before: RouteComparisonData,
-  after: RouteComparisonData,
-): number | null {
-  if (
-    before.day !== after.day ||
-    after.live?.status === 'failed' ||
-    after.live?.status === 'cancelled' ||
-    after.live?.status === 'cancelling'
-  ) {
-    return null;
-  }
-  const previous = before.update.placeIds;
-  const next = after.update.placeIds;
-  if (
-    previous.length !== next.length ||
-    previous.every((id, index) => id === next[index])
-  ) {
-    return null;
-  }
-  const previousIds = new Set(previous);
-  if (!next.every((id) => previousIds.has(id))) {
-    return null;
-  }
-  const places = new Map(
-    after.day.places.map((place) => [place.id, place.location]),
-  );
-  const distance = (ids: readonly string[]) => {
-    const points = ids.flatMap((id) => {
-      const point = places.get(id);
-      return point ? [point] : [];
-    });
-    return points.length === ids.length
-      ? calculatePolylineDistanceMeters(points)
-      : undefined;
-  };
-  const previousMeters = distance(previous);
-  const nextMeters = distance(next);
-  return previousMeters === undefined || nextMeters === undefined
-    ? null
-    : previousMeters - nextMeters;
 }

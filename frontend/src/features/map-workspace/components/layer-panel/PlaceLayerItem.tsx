@@ -86,6 +86,7 @@ export const PlaceLayerItem = memo(function PlaceLayerItem({
   onDragKeyDown,
 }: Props) {
   const L = useL();
+  const duration = place.visitDurationMinutes ?? place.preferredDurationMinutes;
   const placeStyle = resolvePlaceStyle(place.placeStyle, dayColor);
   const startNameEditing = (event: MouseEvent<HTMLSpanElement>) => {
     event.preventDefault();
@@ -146,13 +147,10 @@ export const PlaceLayerItem = memo(function PlaceLayerItem({
               : L('map:placeLayerItem.content.text.arrivalLocation')}
           </span>
         )}
-        {place.preferredDurationMinutes !== undefined && (
+        {duration !== undefined && (
           <span className="trip-place-stay-duration">
             {L('map:placeLayerItem.text.stay', {
-              formatDurationMinutes: formatDurationMinutes(
-                place.preferredDurationMinutes,
-                L,
-              ),
+              formatDurationMinutes: formatDurationMinutes(duration, L),
             })}
           </span>
         )}
@@ -162,9 +160,7 @@ export const PlaceLayerItem = memo(function PlaceLayerItem({
       )}
       <PlaceTimeTimeline
         time={place.time}
-        visitDurationMinutes={
-          place.preferredDurationMinutes ?? place.visitDurationMinutes
-        }
+        visitDurationMinutes={duration}
         openingHours={place.openingHours}
         variant="compact"
       />

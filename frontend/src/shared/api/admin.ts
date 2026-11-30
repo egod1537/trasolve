@@ -36,8 +36,8 @@ export class AdminApiError extends Error {
   }
 }
 
-export function fetchAdminMe(): Promise<AdminMeResponse> {
-  return request(API_ROUTES.adminMe, adminMeResponseSchema);
+export function fetchAdminMe(signal?: AbortSignal): Promise<AdminMeResponse> {
+  return request(API_ROUTES.adminMe, adminMeResponseSchema, { signal });
 }
 
 export function fetchAdminSummary(): Promise<AdminSummaryResponse> {

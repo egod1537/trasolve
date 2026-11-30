@@ -1,6 +1,16 @@
 import { z } from 'zod';
 
 export const paymentModeSchema = z.enum(['live', 'sandbox', 'debug']);
+export const paymentOrderStatusSchema = z.enum([
+  'pending',
+  'paid',
+  'failed',
+  'cancelled',
+  'refunded',
+]);
+export const checkoutStatusSchema = z.object({
+  status: paymentOrderStatusSchema,
+});
 export const tokenActionSchema = z.enum(['chat', 'optimize']);
 export const paidPlanSchema = z.enum(['plus', 'pro']);
 export const paymentProductIdSchema = z.enum([

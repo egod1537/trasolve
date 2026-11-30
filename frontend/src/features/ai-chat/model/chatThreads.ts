@@ -4,6 +4,7 @@ import { L } from '@/shared/i18n';
 import {
   type UiChatMessage,
   type ChatThread,
+  type PersistedProductChat,
 } from '@/features/ai-chat/model/chatTypes';
 
 export function createThread(
@@ -25,12 +26,38 @@ export function buildChatRequestMessages(
   messages: readonly UiChatMessage[],
 ): ChatMessage[] {
   return messages
-    .filter((message) => message.requestContent !== null)
+    .filter(
+      (message) => message.requestContent !== null && !message.awaitingResponse,
+    )
     .slice(-CHAT_LIMITS.messages)
     .map(({ role, content, requestContent }) => ({
       role,
       content: requestContent ?? content,
     }));
+}
+
+export function recoverPendingChatMessage(
+  chat: PersistedProductChat,
+  messageId: string,
+  restoreDraft: boolean,
+): PersistedProductChat {
+  const message = chat.messages.find(
+    (item) => item.id === messageId && item.awaitingResponse,
+  );
+  if (!message) {
+    return chat;
+  }
+  if (restoreDraft && !chat.draft && chat.messages.at(-1) === message) {
+    return { messages: chat.messages.slice(0, -1), draft: message.content };
+  }
+  return {
+    draft: chat.draft,
+    messages: chat.messages.map((item) =>
+      item === message
+        ? { ...item, awaitingResponse: undefined, requestContent: null }
+        : item,
+    ),
+  };
 }
 
 export function markAssistantMessagesRead(

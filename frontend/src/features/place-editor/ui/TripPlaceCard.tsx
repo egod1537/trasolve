@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import type { PlaceStyle, TripDay, TripPlace } from '@trasolve/shared';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 import { PlaceDetailContent } from '@/features/place-editor/ui/PlaceDetailContent';
 
 type Props = {
@@ -21,7 +22,7 @@ type Props = {
   onUpdateMemo: (placeId: string, memo: string) => Promise<boolean>;
   onRename: (placeId: string, name: string) => Promise<boolean>;
   onUpdateStyle: (placeId: string, style: PlaceStyle) => void;
-  onRemove: (placeId: string) => Promise<boolean>;
+  onRemove: (placeId: string) => Promise<DeletionOutcome>;
 };
 
 export function TripPlaceCard({

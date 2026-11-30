@@ -34,6 +34,7 @@ export type RouteComparisonView = {
   onExit: () => void;
   onApply: () => void;
   onConfirmApply: () => void;
+  onVerify?: () => void;
   onCancelApply: () => void;
 };
 
@@ -68,7 +69,6 @@ export function getComparisonPlaces(
         order,
         time: stop.time,
         visitDurationMinutes: duration,
-        preferredDurationMinutes: duration,
       },
     ];
   });

@@ -32,6 +32,7 @@ import {
 
 const persistedStateSchema = z.strictObject({
   job_id: z.string(),
+  owner_user_id: z.string().min(1).optional(),
   status: trouteJobStatusSchema,
   stage: trouteProgressStageSchema.nullable(),
   progress: z.number().int().min(0).max(100),
@@ -203,6 +204,7 @@ export class FileTrouteJobRepository extends TrouteJobRepository {
     return {
       request,
       state,
+      ownerUserId: persisted.owner_user_id,
       createdAt: persisted.created_at,
       updatedAt: persisted.updated_at,
       completedAt:
@@ -234,6 +236,7 @@ export class FileTrouteJobRepository extends TrouteJobRepository {
   private writeState(job: StoredTrouteJob): void {
     const state = {
       job_id: job.state.job_id,
+      owner_user_id: job.ownerUserId,
       status: job.state.status,
       stage: job.state.stage,
       progress: job.state.progress,

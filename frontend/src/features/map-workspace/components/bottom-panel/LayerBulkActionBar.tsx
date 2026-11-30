@@ -7,11 +7,14 @@ import {
   useState,
 } from 'react';
 import type { TripPolyline, TripPolylineMode } from '@trasolve/shared';
+import { useDeletionConfirmation } from '@/shared/hooks/useDeletionConfirmation';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 import { formatPolylineMode } from '@/features/map-workspace/lib/mapFormatters';
 import { PolylineModeIcon } from '@/features/map-workspace/components/PolylineModeIcon';
 import { PolylineModeOptions } from '@/features/map-workspace/components/PolylineModeOptions';
 import '@/features/map-workspace/styles/bottom-context-panel.css';
 import { useL } from '@/shared/i18n';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 
 type Props = {
   selectedPlaceIds: readonly string[];
@@ -22,11 +25,9 @@ type Props = {
     ids: readonly string[],
     mode: TripPolylineMode,
   ) => Promise<boolean>;
-  onDeletePlaces: (ids: readonly string[]) => Promise<boolean>;
+  onDeletePlaces: (ids: readonly string[]) => Promise<DeletionOutcome>;
   onClearSelection: () => void;
 };
-
-type BulkOperation = 'mode' | 'delete' | null;
 
 export function LayerBulkActionBar({
   selectedPlaceIds,
@@ -48,9 +49,21 @@ export function LayerBulkActionBar({
   const deleteDescriptionId = useId();
   const [modeOpen, setModeOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [operation, setOperation] = useState<BulkOperation>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [updatingMode, setUpdatingMode] = useState(false);
+  const [modeError, setModeError] = useState<string | null>(null);
+  const deletion = useDeletionConfirmation(
+    () => onDeletePlaces(selectedPlaceIds),
+    () => setDeleteOpen(false),
+  );
+  const operation = deletion.busy ? 'delete' : updatingMode ? 'mode' : null;
   const disabled = busy || operation !== null;
+  const verifying = deletion.status === 'unknown_commit';
+  const deleteConflict = deletion.status === 'conflict';
+  const deleteError = deleteConflict
+    ? L(
+        'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.tripHasChangedSinceItWas',
+      )
+    : L('map:layerBulkActionBar.text.failedDeleteSelectedLocation');
   const selectedPolylineIds = useMemo(
     () => selectedPolylines.map((polyline) => polyline.id),
     [selectedPolylines],
@@ -70,6 +83,8 @@ export function LayerBulkActionBar({
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
       if (
+        operation !== 'delete' &&
+        !hasOpenDialog() &&
         event.target instanceof Node &&
         !rootRef.current?.contains(event.target)
       ) {
@@ -78,7 +93,12 @@ export function LayerBulkActionBar({
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || operation) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        hasOpenDialog() ||
+        operation
+      ) {
         return;
       }
       event.preventDefault();
@@ -110,36 +130,19 @@ export function LayerBulkActionBar({
       requestAnimationFrame(() => modeTriggerRef.current?.focus());
       return;
     }
-    setOperation('mode');
-    setActionError(null);
+    setUpdatingMode(true);
+    setModeError(null);
     try {
       if (await onUpdatePolylineModes(selectedPolylineIds, mode)) {
         setModeOpen(false);
         requestAnimationFrame(() => modeTriggerRef.current?.focus());
       } else {
-        setActionError(
+        setModeError(
           L('map:layerBulkActionBar.text.failedChangeModeTransportation'),
         );
       }
     } finally {
-      setOperation(null);
-    }
-  };
-
-  const deletePlaces = async () => {
-    if (disabled || !selectedPlaceIds.length) {
-      return;
-    }
-    setOperation('delete');
-    setActionError(null);
-    try {
-      if (!(await onDeletePlaces(selectedPlaceIds))) {
-        setActionError(
-          L('map:layerBulkActionBar.text.failedDeleteSelectedLocation'),
-        );
-      }
-    } finally {
-      setOperation(null);
+      setUpdatingMode(false);
     }
   };
 
@@ -167,7 +170,7 @@ export function LayerBulkActionBar({
           </span>
         )}
       </span>
-      {mutationError && (
+      {mutationError && !deleteOpen && (
         <span
           className="layer-bulk-status-error"
           role="alert"
@@ -193,7 +196,7 @@ export function LayerBulkActionBar({
               disabled={disabled}
               onClick={() => {
                 setDeleteOpen(false);
-                setActionError(null);
+                setModeError(null);
                 setModeOpen((open) => !open);
               }}
             >
@@ -229,7 +232,7 @@ export function LayerBulkActionBar({
                   showLabels
                   onSelect={(mode) => void updateModes(mode)}
                 />
-                {actionError && <p role="alert">{actionError}</p>}
+                {modeError && <p role="alert">{modeError}</p>}
               </div>
             )}
           </span>
@@ -251,7 +254,7 @@ export function LayerBulkActionBar({
               disabled={disabled}
               onClick={() => {
                 setModeOpen(false);
-                setActionError(null);
+                deletion.reset();
                 setDeleteOpen(true);
               }}
             >
@@ -281,9 +284,9 @@ export function LayerBulkActionBar({
                     )}
                   </p>
                 </div>
-                {actionError && (
+                {deletion.status !== 'idle' && !deletion.busy && (
                   <p className="layer-bulk-error" role="alert">
-                    {actionError}
+                    {deleteError}
                   </p>
                 )}
                 <div className="layer-bulk-delete-actions">
@@ -302,14 +305,16 @@ export function LayerBulkActionBar({
                   </button>
                   <button
                     type="button"
-                    className="is-destructive"
+                    className={verifying ? undefined : 'is-destructive'}
                     aria-busy={operation === 'delete'}
-                    disabled={disabled}
-                    onClick={() => void deletePlaces()}
+                    disabled={disabled || deleteConflict}
+                    onClick={() => void deletion.submit()}
                   >
-                    {operation === 'delete'
-                      ? L('map:layerBulkActionBar.action.deleting')
-                      : L('common:action.delete')}
+                    {verifying
+                      ? L('common:action.refresh')
+                      : deletion.busy
+                        ? L('map:layerBulkActionBar.action.deleting')
+                        : L('common:action.delete')}
                   </button>
                 </div>
               </section>

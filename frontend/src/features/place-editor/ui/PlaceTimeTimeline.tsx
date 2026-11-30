@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { PlaceOpeningHours } from '@trasolve/shared';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
-import { formatClockTime } from '@/entities/place';
-import { getPlaceOpeningStatus } from '@/entities/place';
 import {
+  formatClockTime,
+  getPlaceOpeningStatus,
   MIN_VISIT_DURATION_MINUTES,
   VISIT_TIME_GRANULARITY_MINUTES,
+  type PlaceOpeningTimelineRange,
 } from '@/entities/place';
 import {
   MINUTES_PER_DAY,
@@ -14,6 +15,7 @@ import {
 } from '@/features/place-editor/ui/TimeRangeTimeline';
 import { useL, L, NL } from '@/shared/i18n';
 import { formatDurationMinutes } from '@/shared/i18n/formatters';
+import { VisitTimeFields } from './VisitTimeFields';
 
 type Props = {
   time?: string;
@@ -27,16 +29,6 @@ type Props = {
     time: string,
     visitDurationMinutes: number,
   ) => Promise<boolean>;
-};
-
-type TimeRange = {
-  start: number;
-  end: number;
-};
-
-type OpeningRange = TimeRange & {
-  startText: string;
-  endText: string;
 };
 
 type TimelineModel = {
@@ -101,41 +93,16 @@ function formatCompactDuration(minutes: number): string {
 function getOpeningRange(
   openingHours: PlaceOpeningHours | undefined,
   now: Date,
-): OpeningRange | undefined {
-  if (!openingHours) {
-    return undefined;
-  }
+): PlaceOpeningTimelineRange | undefined {
   const status = getPlaceOpeningStatus(openingHours, now);
-  if (status.type === 'always-open') {
-    return {
-      start: 0,
-      end: MINUTES_PER_DAY,
-      startText: formatClockTime(0),
-      endText: formatClockTime(MINUTES_PER_DAY, { endOfDay: true }),
-    };
-  }
-  if (!status.timeline) {
-    return undefined;
-  }
-  const start = parseClock(status.timeline.startText);
-  let end = parseClock(status.timeline.endText);
-  if (start === undefined || end === undefined) {
-    return undefined;
-  }
-  if (end <= start) {
-    end += MINUTES_PER_DAY;
-  }
-  return {
-    start,
-    end,
-    startText: status.timeline.startText,
-    endText: status.timeline.endText,
-  };
+  return status.type === 'always-open'
+    ? status.timelineRanges[0]
+    : status.timeline;
 }
 
 function alignArrivalToOpening(
   arrival: number | undefined,
-  opening: OpeningRange | undefined,
+  opening: PlaceOpeningTimelineRange | undefined,
 ): number | undefined {
   if (
     arrival === undefined ||
@@ -192,11 +159,11 @@ function createTimelineModel(
 }
 
 function ExpandedTimeline({
-  timeline,
+  children,
   saving,
   showCreateHint,
 }: {
-  timeline?: ReactNode;
+  children: ReactNode;
   saving: boolean;
   showCreateHint: boolean;
 }) {
@@ -223,7 +190,7 @@ function ExpandedTimeline({
           </span>
         )}
       </div>
-      {timeline}
+      {children}
       {showCreateHint && (
         <p className="place-time-create-hint">
           {L(
@@ -298,16 +265,15 @@ export function PlaceTimeTimeline({
         : normalizedRange,
     );
   };
-  const saveRangeChange = (range: TimeRangeTimelineRange) => {
+  const saveRange = (range: TimeRangeTimelineRange) => {
     if (!onChangeTimeRange || timelineDisabled) {
       return;
     }
-    const normalizedRange = normalizeEditableVisitRange(range);
     void (async () => {
       try {
         await onChangeTimeRange(
-          formatClockTime(normalizedRange.start),
-          normalizedRange.end - normalizedRange.start,
+          formatClockTime(range.start),
+          range.end - range.start,
         );
       } catch {
         // The owning card surfaces mutation failures and the controlled data
@@ -317,6 +283,8 @@ export function PlaceTimeTimeline({
       }
     })();
   };
+  const saveRangeChange = (range: TimeRangeTimelineRange) =>
+    saveRange(normalizeEditableVisitRange(range));
   const createRange = (startMinute: number) => {
     if (!canCreateRange || timelineDisabled) {
       return;
@@ -330,15 +298,14 @@ export function PlaceTimeTimeline({
         ),
       ),
     );
-    const maximumStart =
-      Math.floor(
-        (MINUTES_PER_DAY - visitDuration) / VISIT_TIME_GRANULARITY_MINUTES,
-      ) * VISIT_TIME_GRANULARITY_MINUTES;
     const snappedStart = snapVisitMinute(startMinute);
-    const start = Math.max(0, Math.min(snappedStart, maximumStart));
+    const start = Math.max(
+      0,
+      Math.min(snappedStart, MINUTES_PER_DAY - VISIT_TIME_GRANULARITY_MINUTES),
+    );
     const range = { start, end: start + visitDuration };
     setPreviewRange(range);
-    saveRangeChange(range);
+    saveRange(range);
   };
   const shouldRenderTimeline =
     model.arrival !== undefined || (variant === 'expanded' && canEditTimeline);
@@ -392,10 +359,20 @@ export function PlaceTimeTimeline({
       <span className="place-time-summary">{timeline}</span>
     ) : null
   ) : (
-    <ExpandedTimeline
-      timeline={timeline}
-      saving={saving}
-      showCreateHint={awaitingRangeCreation}
-    />
+    <ExpandedTimeline saving={saving} showCreateHint={awaitingRangeCreation}>
+      {timeline}
+      {time &&
+        effectiveVisitDuration !== undefined &&
+        canEditTimeline &&
+        (!canEditExistingRange || visitRange?.end === MINUTES_PER_DAY) && (
+          <VisitTimeFields
+            key={`${time}-${effectiveVisitDuration}`}
+            time={time}
+            duration={effectiveVisitDuration}
+            disabled={timelineDisabled}
+            onSave={onChangeTimeRange}
+          />
+        )}
+    </ExpandedTimeline>
   );
 }

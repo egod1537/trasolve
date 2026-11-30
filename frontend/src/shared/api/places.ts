@@ -16,6 +16,23 @@ import { createRequestCoalescer } from './inflightRequests';
 
 const placeDetailsRequests = createRequestCoalescer<PlaceDetails>();
 
+export class PlacesHttpError extends Error {
+  public constructor(public readonly status: number) {
+    super(L('errors:places.error.placeLookupFailedHttp', { status }));
+  }
+}
+
+export class PlacesTransportError extends Error {}
+
+export class PlacesResponseError extends Error {
+  public constructor(
+    public readonly stage: 'json' | 'schema',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 type SearchOptions = Omit<PlaceAutocompleteRequest, 'input'> & {
   signal?: AbortSignal;
 };
@@ -32,17 +49,36 @@ async function requestPlaces(
   const response = await fetch(url, {
     ...init,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-  });
-  const body: unknown = await response.json();
+  }).catch(rethrowPlacesTransportError);
   if (!response.ok) {
-    throwIfExternalApiDisabled(body);
-    throw new Error(
-      L('errors:places.error.placeLookupFailedHttp', {
-        status: response.status,
-      }),
+    throwIfExternalApiDisabled(await response.json().catch(() => null));
+    throw new PlacesHttpError(response.status);
+  }
+  try {
+    return await response.json();
+  } catch (cause) {
+    if (!(cause instanceof SyntaxError)) {
+      return rethrowPlacesTransportError(cause);
+    }
+    throw new PlacesResponseError(
+      'json',
+      L('errors:places.error.placeSearchResponseFormatIncorrect'),
     );
   }
-  return body;
+}
+
+function rethrowPlacesTransportError(cause: unknown): never {
+  if (
+    cause instanceof TypeError ||
+    (cause instanceof DOMException && cause.name === 'TimeoutError')
+  ) {
+    throw new PlacesTransportError(
+      L(
+        'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
+      ),
+    );
+  }
+  throw cause;
 }
 
 export async function searchPlaces(
@@ -65,7 +101,8 @@ export async function searchPlaces(
   );
   const parsed = placeAutocompleteResponseSchema.safeParse(body);
   if (!parsed.success) {
-    throw new Error(
+    throw new PlacesResponseError(
+      'schema',
       L('errors:places.error.placeSearchResponseFormatIncorrect'),
     );
   }
@@ -109,7 +146,8 @@ async function fetchPlaceDetails(
   );
   const parsed = placeDetailsSchema.safeParse(body);
   if (!parsed.success) {
-    throw new Error(
+    throw new PlacesResponseError(
+      'schema',
       L('errors:places.error.venueDetailResponseFormatIncorrect'),
     );
   }

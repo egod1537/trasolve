@@ -198,6 +198,7 @@ Authenticated endpoints:
 
 - `GET /api/billing/summary`
 - `POST /api/billing/orders`, body `{ productId }`
+- `GET /api/billing/orders/<id>`, returns the order status for the signed-in owner
 - `POST /api/billing/confirm`, body `{ orderId, paymentKey, amount }` for a top-up,
   or `{ orderId, authKey, customerKey }` for the initial subscription
 - `POST /api/billing/subscription/cancel`
@@ -210,6 +211,11 @@ Origin/Fetch-Site. Metered chat/optimization requests additionally require
 `X-Trasolve-Request-Id`, a UUID. The existing frontend APIs set these automatically.
 The webhook endpoint authenticates state through the provider lookup rather
 than a user session.
+
+When a payment provider returns to Trasolve, the tab remembers the order ID
+for the account and removes the callback parameters from the URL. After a
+reload, retry reads the recorded status of that order. If it is still pending,
+the user can check again or cancel through the existing provider verification.
 
 `PaymentProvider` defines approval, lookup, cancellation, billing-key issuance
 and deletion. The composition root registers implementations via

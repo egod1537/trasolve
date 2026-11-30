@@ -2,10 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ANALYTICS_SCREENS, ANALYTICS_TARGETS } from '@trasolve/shared';
 import { buildInfo, isBuildMetadataVisible } from '@/shared/config/buildInfo';
 import { NL, useL } from '@/shared/i18n';
+import { ProfileAvatar } from '@/features/auth';
 
 type HeaderProfile = {
   displayName: string;
   pictureUrl?: string;
+  demo?: boolean;
 };
 
 type Props = {
@@ -26,6 +28,7 @@ export function Header({
   const L = useL();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
   const actionsRef = useRef<HTMLDivElement>(null);
   const profileMenuId = useId();
   const showBuildMetadata =
@@ -66,11 +69,14 @@ export function Header({
 
   const handleLogout = async (): Promise<void> => {
     setLoggingOut(true);
+    setLogoutFailed(false);
     try {
       await onLogout();
+      setProfileMenuOpen(false);
+    } catch {
+      setLogoutFailed(true);
     } finally {
       setLoggingOut(false);
-      setProfileMenuOpen(false);
     }
   };
 
@@ -143,17 +149,16 @@ export function Header({
                 aria-controls={profileMenuOpen ? profileMenuId : undefined}
                 aria-busy={loggingOut}
                 disabled={loggingOut}
-                onClick={() => setProfileMenuOpen((current) => !current)}
+                onClick={() => {
+                  setLogoutFailed(false);
+                  setProfileMenuOpen((current) => !current);
+                }}
               >
-                {profile.pictureUrl ? (
-                  <img
-                    src={profile.pictureUrl}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  profile.displayName.trim().slice(0, 1).toUpperCase() || '?'
-                )}
+                <ProfileAvatar
+                  displayName={profile.displayName}
+                  pictureUrl={profile.pictureUrl}
+                  demo={profile.demo}
+                />
               </button>
               {profileMenuOpen && (
                 <div
@@ -189,6 +194,11 @@ export function Header({
                       ? L('auth:accountSettingsModal.action.loggingOut')
                       : L('common:action.signOut')}
                   </button>
+                  {logoutFailed && (
+                    <p className="header-profile-menu-error" role="alert">
+                      {L('map:layerBulkActionBar.text.taskFailed')}
+                    </p>
+                  )}
                 </div>
               )}
             </>

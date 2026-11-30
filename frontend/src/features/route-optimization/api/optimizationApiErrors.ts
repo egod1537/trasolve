@@ -142,6 +142,9 @@ export function readApiError(
     return disabledError.message;
   }
   const { code, message } = parsed.data.error;
+  if (code === 'AUTHENTICATION_REQUIRED' || code === 'NOT_FOUND') {
+    return fallback;
+  }
   if (code === 'TROUTE_NOT_CONFIGURED') {
     return L(
       'routeOptimization:routeOptimizationApi.readApiError.text.routeOptimizationServerNotSetUp',

@@ -1,47 +1,40 @@
-import { WorkspaceCommandProvider } from './command-console/CommandProvider';
+import { useCommandRuntime } from './command-console/CommandProvider';
 import { CatalogCommands } from './command-console/CatalogCommands';
-import { Component, useEffect } from 'react';
+import { Component } from 'react';
 import type { Trip } from '@trasolve/shared';
 import { GoogleMap } from '@/map/components/GoogleMap';
 import { TripPickerPopup } from '@/features/map-workspace/components/TripPickerPopup';
 import { TripSession } from '@/features/map-workspace/components/TripSession';
+import { TripCreationRequests } from './controller/TripCreationRequests';
 import { demoTrip } from '@/features/map-workspace/data/demoTrip';
 import { seoulDemoTrip } from '@/features/map-workspace/data/seoulDemoTrip';
 import { tripViewToInput, type Trip as TripView } from '@/entities/trip';
-import { HttpTripRepository } from '@/entities/trip';
+import { HttpTripRepository, TripRevisionConflictError } from '@/entities/trip';
 import type { TripRepository } from '@/entities/trip';
-import { selectTripById } from '@/features/map-workspace/model/selectors';
-import { type MapWorkspaceMode } from '@/features/map-workspace/model/mapWorkspaceMode';
+import {
+  replaceMapWorkspaceTripId,
+  type MapWorkspaceRouteState,
+} from './model/mapWorkspaceMode';
 import '@/features/map-workspace/styles/trip-maps.css';
-import { useL, type Localize } from '@/shared/i18n';
-import {
-  isDebugGuestMode,
-  useCurrentUser,
-  type CurrentUserState,
-} from '@/features/auth';
+import type { Localize } from '@/shared/i18n';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 import { AnalyticsOverlay } from '@/features/analytics-overlay';
-import {
-  TutorialProvider,
-  TutorialWorkspaceBridge,
-  useTutorial,
-} from '@/features/onboarding';
+import { TutorialWorkspaceBridge, useTutorial } from '@/features/onboarding';
 
 type Action = 'opening' | 'creating' | 'deleting';
 type OperationErrors = Record<Action, string | null>;
-type Props = {
+type Props = MapWorkspaceRouteState & {
   L: Localize;
-  mode: MapWorkspaceMode;
-  analyticsMode: boolean;
-  debugMode: boolean;
-  initialTripId: string | null;
-  authenticationStatus: CurrentUserState['status'];
+  actorId: string;
   authNotice: string | null;
+  exampleTripId: string | null;
   onLogin: () => void;
   onTutorialCreated: (tripId: string) => void;
+  beforeNavigate: (failureMessage?: string) => Promise<void>;
 };
 
 type State = {
-  selectedTripId: string | null;
+  selectedTrip: Trip | null;
   sessionRevision: number;
   pickerOpen: boolean;
   trips: Trip[];
@@ -52,59 +45,16 @@ type State = {
   operationErrors: OperationErrors;
 };
 
-export default function MapWorkspaceFeature({
-  mode,
-  analyticsMode,
-  debugMode,
-  initialTripId,
-}: {
-  mode: MapWorkspaceMode;
-  analyticsMode: boolean;
-  debugMode: boolean;
-  initialTripId: string | null;
-}) {
-  const L = useL();
-  const { state, login, authNotice } = useCurrentUser();
-
-  useEffect(() => {
-    if (state.status === 'signed-out') {
-      window.location.replace(
-        isDebugGuestMode(window.location.search) ? '/?debug=1' : '/',
-      );
-    }
-  }, [state.status]);
-
-  if (state.status !== 'signed-in') {
-    return <p role="status">{L('map:routes.loadingLabel.loadingTravelMap')}</p>;
-  }
-
-  return (
-    <TutorialProvider
-      key={state.user.id}
-      userId={state.user.id}
-      enabled={mode === 'edit' && !analyticsMode}
-      debug={debugMode || import.meta.env.DEV}
-    >
-      <GuidedWorkspace
-        L={L}
-        mode={mode}
-        analyticsMode={analyticsMode}
-        debugMode={debugMode}
-        initialTripId={initialTripId}
-        authenticationStatus={state.status}
-        authNotice={authNotice}
-        onLogin={() => void login()}
-      />
-    </TutorialProvider>
-  );
-}
-
-function GuidedWorkspace(props: Omit<Props, 'onTutorialCreated'>) {
+export function GuidedWorkspace(
+  props: Omit<Props, 'onTutorialCreated' | 'beforeNavigate'>,
+) {
   const tutorial = useTutorial();
+  const { beforeNavigate } = useCommandRuntime();
   return (
     <MapWorkspaceFeatureView
       {...props}
       onTutorialCreated={(tripId) => tutorial?.created(tripId)}
+      beforeNavigate={beforeNavigate}
     />
   );
 }
@@ -113,12 +63,13 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
   public constructor(props: Props) {
     super(props);
     this.repository = new HttpTripRepository();
+    this.creation = new TripCreationRequests(this.repository);
     this.state = {
-      selectedTripId: props.initialTripId,
+      selectedTrip: null,
       sessionRevision: 0,
       pickerOpen: props.initialTripId === null,
       trips: [],
-      catalogLoading: props.authenticationStatus !== 'signed-out',
+      catalogLoading: true,
       catalogError: null,
       action: null,
       lastAction: null,
@@ -131,8 +82,9 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
   }
 
   public componentDidMount(): void {
-    if (this.props.authenticationStatus === 'signed-in') {
-      this.refreshTrips();
+    this.refreshTrips();
+    if (this.props.initialTripId) {
+      this.openTrip(this.props.initialTripId);
     }
   }
 
@@ -149,12 +101,12 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
       mode,
       analyticsMode,
       debugMode,
-      authenticationStatus,
       authNotice,
       onLogin,
+      exampleTripId,
     } = this.props;
     const {
-      selectedTripId,
+      selectedTrip,
       sessionRevision,
       pickerOpen,
       trips,
@@ -164,97 +116,103 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
       lastAction,
       operationErrors,
     } = this.state;
-    const selectedTrip = selectTripById(trips, selectedTripId);
     const showPicker = pickerOpen || !selectedTrip;
     const pickerProps = {
       debugMode,
       trips,
-      busy:
-        authenticationStatus === 'loading' || catalogLoading || action !== null,
+      busy: catalogLoading || action !== null,
       error:
         authNotice ||
         (lastAction ? operationErrors[lastAction] : null) ||
         catalogError,
-      authenticationStatus,
+      authenticationStatus: 'signed-in' as const,
       canClose: !!selectedTrip && action === null,
       onClose: this.closePicker,
       onRefresh: this.refreshTrips,
       onOpen: this.openTrip,
       onLogin,
+      exampleTripId,
     };
 
     return (
-      <WorkspaceCommandProvider>
-        <div className="trip-maps-workspace">
-          <CatalogCommands
-            repository={this.repository}
-            selectedTrip={selectedTrip}
-            onSelect={this.selectTrip}
-            onDelete={this.deleteTrip}
-            onCreated={this.props.onTutorialCreated}
-            onOpenPicker={this.openPicker}
-            readOnly={mode === 'readonly'}
-          />
-          <TutorialWorkspaceBridge
-            selectedTripId={selectedTrip?.id ?? null}
-            tripIds={trips.map((trip) => trip.id)}
-            pickerOpen={showPicker}
-            busy={catalogLoading || action !== null}
-            onOpenPicker={this.openPicker}
-            onClosePicker={this.closePicker}
-            onOpenTrip={this.openTrip}
-          />
-          <div inert={showPicker}>
-            {selectedTrip ? (
-              mode === 'readonly' ? (
-                <TripSession
-                  key={`${selectedTrip.id}:${sessionRevision}`}
-                  mode="readonly"
-                  trip={selectedTrip}
-                />
-              ) : (
-                <TripSession
-                  key={`${selectedTrip.id}:${sessionRevision}`}
-                  mode="edit"
-                  trip={selectedTrip}
-                  repository={this.repository}
-                  onOpenTripPicker={this.openPicker}
-                  debugMode={debugMode}
-                />
-              )
-            ) : (
-              <main className="trip-map-empty-background">
-                <GoogleMap
-                  ariaLabel={L(
-                    'map:mapWorkspacePage.render.ariaLabel.travelSelectionMapBackground',
-                  )}
-                  style={{ position: 'absolute', inset: 0, height: '100%' }}
-                />
-              </main>
-            )}
-          </div>
-          {showPicker &&
-            (mode === 'readonly' ? (
-              <TripPickerPopup mode="readonly" {...pickerProps} />
-            ) : (
-              <TripPickerPopup
-                mode="edit"
-                {...pickerProps}
-                onCreate={this.createTrip}
-                onCreateSeoulExample={this.createSeoulExampleTrip}
-                onCreateTokyoExample={this.createTokyoExampleTrip}
-                onDelete={this.deleteTrip}
+      <div className="trip-maps-workspace">
+        <CatalogCommands
+          repository={this.repository}
+          createTrip={this.createNamedTrip}
+          selectedTrip={selectedTrip}
+          onSelect={this.selectTrip}
+          onDelete={this.deleteTrip}
+          onCreated={this.props.onTutorialCreated}
+          onOpenPicker={this.openPicker}
+          readOnly={mode === 'readonly'}
+        />
+        <TutorialWorkspaceBridge
+          selectedTripId={selectedTrip?.id ?? null}
+          tripIds={trips.map((trip) => trip.id)}
+          pickerOpen={showPicker}
+          busy={catalogLoading || action !== null}
+          onOpenPicker={this.openPicker}
+          onClosePicker={this.closePicker}
+          onOpenTrip={this.openTrip}
+        />
+        <div inert={showPicker}>
+          {selectedTrip ? (
+            mode === 'readonly' ? (
+              <TripSession
+                key={`${selectedTrip.id}:${sessionRevision}`}
+                mode="readonly"
+                trip={selectedTrip}
               />
-            ))}
-          {analyticsMode ? <AnalyticsOverlay /> : null}
+            ) : (
+              <TripSession
+                key={`${selectedTrip.id}:${sessionRevision}`}
+                mode="edit"
+                trip={selectedTrip}
+                repository={this.repository}
+                onOpenTripPicker={this.openPicker}
+                onSelectTrip={this.selectTrip}
+                onTripUnavailable={this.showUnavailableTrip}
+                debugMode={debugMode}
+              />
+            )
+          ) : (
+            <main className="trip-map-empty-background">
+              <GoogleMap
+                ariaLabel={L(
+                  'map:mapWorkspacePage.render.ariaLabel.travelSelectionMapBackground',
+                )}
+                style={{ position: 'absolute', inset: 0, height: '100%' }}
+              />
+            </main>
+          )}
         </div>
-      </WorkspaceCommandProvider>
+        {showPicker &&
+          (mode === 'readonly' ? (
+            <TripPickerPopup mode="readonly" {...pickerProps} />
+          ) : (
+            <TripPickerPopup
+              mode="edit"
+              {...pickerProps}
+              onCreate={this.createTrip}
+              onCreateSeoulExample={() =>
+                this.createExampleTrip(seoulDemoTrip, 'seoul-example')
+              }
+              onCreateTokyoExample={() =>
+                this.createExampleTrip(demoTrip, 'tokyo-example')
+              }
+              onDelete={this.deleteTrip}
+            />
+          ))}
+        {analyticsMode ? <AnalyticsOverlay /> : null}
+      </div>
     );
   }
 
   private readonly repository: TripRepository;
+  private readonly creation: TripCreationRequests;
   private pendingCatalog: AbortController | null = null;
   private pendingAction: AbortController | null = null;
+  private pickerTrigger: HTMLElement | null = null;
 
   private readonly refreshTrips = (): void => {
     this.pendingCatalog?.abort();
@@ -289,8 +247,10 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
   };
 
   private readonly selectTrip = (selectedTrip: Trip): void => {
+    this.pickerTrigger = null;
+    replaceMapWorkspaceTripId(selectedTrip.id);
     this.setState((state) => ({
-      selectedTripId: selectedTrip.id,
+      selectedTrip,
       trips: [
         selectedTrip,
         ...state.trips.filter((trip) => trip.id !== selectedTrip.id),
@@ -301,10 +261,22 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
   };
 
   private readonly closePicker = (): void => {
-    this.setState({ pickerOpen: false });
+    const trigger = this.pickerTrigger;
+    this.pickerTrigger = null;
+    // The trip toolbar can receive focus again once its inert wrapper updates.
+    this.setState({ pickerOpen: false }, () => {
+      if (trigger?.isConnected && !hasOpenDialog()) {
+        trigger.focus({ preventScroll: true });
+      }
+    });
   };
 
   private readonly openPicker = (): void => {
+    if (!this.state.pickerOpen) {
+      const focused = document.activeElement;
+      this.pickerTrigger = focused instanceof HTMLElement ? focused : null;
+      this.refreshTrips();
+    }
     this.setState({ pickerOpen: true });
   };
 
@@ -320,7 +292,9 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
     void this.runAction(
       'creating',
       (signal) =>
-        this.repository.createTrip(
+        this.creation.create(
+          this.props.actorId,
+          'new-trip',
           {
             title: this.props.L('map:mapWorkspacePage.title.newTravel'),
             days: [],
@@ -334,37 +308,64 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
     );
   };
 
-  private readonly createSeoulExampleTrip = (): void => {
-    this.createExampleTrip(seoulDemoTrip);
-  };
+  private readonly createNamedTrip = (title: string, signal: AbortSignal) =>
+    this.creation.create(
+      this.props.actorId,
+      { title },
+      { title, days: [] },
+      signal,
+    );
 
-  private readonly createTokyoExampleTrip = (): void => {
-    this.createExampleTrip(demoTrip);
-  };
-
-  private createExampleTrip(exampleTrip: TripView): void {
+  private createExampleTrip(
+    exampleTrip: TripView,
+    intent: 'seoul-example' | 'tokyo-example',
+  ): void {
     void this.runAction(
       'creating',
       (signal) =>
-        this.repository.createTrip(tripViewToInput(exampleTrip), signal),
+        this.creation.create(
+          this.props.actorId,
+          intent,
+          tripViewToInput(exampleTrip),
+          signal,
+        ),
       this.selectTrip,
     );
   }
 
-  private readonly deleteTrip = (id: string): void => {
+  private readonly deleteTrip = (trip: Trip): void => {
     void this.runAction(
       'deleting',
-      (signal) => this.repository.deleteTrip(id, signal),
-      () => {
-        this.setState((state) => ({
-          selectedTripId:
-            state.selectedTripId === id ? null : state.selectedTripId,
-          pickerOpen: true,
-        }));
-        this.refreshTrips();
-      },
+      (signal) => this.repository.deleteTrip(trip, signal),
+      () => this.removeCatalogTrip(trip.id),
     );
   };
+
+  private readonly showUnavailableTrip = (id: string): void => {
+    if (this.state.selectedTrip?.id === id) {
+      this.removeCatalogTrip(
+        id,
+        this.props.L('errors:trips.error.travelRequestCannotBeProcessed'),
+      );
+    }
+  };
+
+  private removeCatalogTrip(id: string, openingError?: string): void {
+    if (this.state.selectedTrip?.id === id) {
+      this.pickerTrigger = null;
+      replaceMapWorkspaceTripId(null);
+    }
+    this.setState((state) => ({
+      selectedTrip: state.selectedTrip?.id === id ? null : state.selectedTrip,
+      trips: state.trips.filter((trip) => trip.id !== id),
+      pickerOpen: true,
+      lastAction: openingError ? 'opening' : state.lastAction,
+      operationErrors: openingError
+        ? { ...state.operationErrors, opening: openingError }
+        : state.operationErrors,
+    }));
+    this.refreshTrips();
+  }
 
   private async runAction<T>(
     action: Action,
@@ -382,17 +383,27 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
       operationErrors: { ...state.operationErrors, [action]: null },
     }));
     try {
+      if (this.state.selectedTrip && action !== 'deleting') {
+        await this.props.beforeNavigate(
+          this.props.L('map:tripEditController.runSave.error.failedSaveTrip'),
+        );
+        abort.signal.throwIfAborted();
+      }
       const result = await operation(abort.signal);
       if (!abort.signal.aborted && this.pendingAction === abort) {
         onSuccess(result);
       }
     } catch (cause) {
       if (!abort.signal.aborted && this.pendingAction === abort) {
+        const conflict = cause instanceof TripRevisionConflictError;
+        if (conflict) {
+          this.refreshTrips();
+        }
         this.setState((state) => ({
           operationErrors: {
             ...state.operationErrors,
             [action]:
-              cause instanceof Error
+              cause instanceof Error && !conflict
                 ? cause.message
                 : this.props.L(
                     'map:mapWorkspacePage.runAction.text.travelRequestFailed',

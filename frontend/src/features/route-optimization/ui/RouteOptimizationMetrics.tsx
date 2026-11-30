@@ -324,7 +324,7 @@ function getScheduleTravelMinutes(
 }
 
 function getStayMinutes(place: TripPlace): number {
-  return place.preferredDurationMinutes ?? place.visitDurationMinutes ?? 0;
+  return place.visitDurationMinutes ?? place.preferredDurationMinutes ?? 0;
 }
 
 function formatMetricValue(value: MetricValue, kind: MetricKind): string {

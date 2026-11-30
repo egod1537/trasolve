@@ -2,111 +2,159 @@ import type {
   PlaceDetails,
   TripCommandPlanAddPlaceSource,
 } from '@trasolve/shared';
-// Reused from the independently verified W10 matcher: Unicode and punctuation
-// normalization only; geographic or language equivalence is never invented.
-export const normalizePlaceLabel = (value: string): string =>
+
+const normalizePlaceText = (value: string): string =>
   value
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[\p{P}\p{Z}\s]+/gu, ' ')
-    .trim()
-    .split(' ')
-    .sort()
-    .join(' ');
-/** Strip only a trailing administrative classifier, never infer a city alias. */
+    .trim();
+
+export const normalizePlaceLabel = (value: string): string =>
+  normalizePlaceText(value).split(' ').sort().join(' ');
+
+/** Strip only a trailing administrative classifier. */
 export function normalizeAdministrativeRegionLabel(
   label: string,
   kind: 'city' | 'region',
 ): string {
-  const key = label
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\p{P}\p{Z}\s]+/gu, ' ')
-    .trim();
+  const key = normalizePlaceText(label);
   return kind === 'city'
-    ? key.replace(/(?:\s+city|市|시)$/u, '').trim()
+    ? key
+        .replace(
+          /(?:\s+(?:(?:special|metropolitan)\s+)?city|市|특별자치시|특별시|광역시|시)$/u,
+          '',
+        )
+        .trim()
     : key
-        .replace(/(?:\s+prefecture|\s+metropolis|都|府|県|도|부)$/u, '')
+        .replace(
+          /(?:\s+prefecture|\s+metropolis|\s+(?:(?:special|metropolitan)\s+)?city|都|府|県|특별자치시|특별시|광역시|특별자치도|도|부)$/u,
+          '',
+        )
         .trim();
 }
 
 export type VerifiedDestination = {
   readonly requestedLabel: string;
   readonly languageCode: 'ko' | 'en' | 'ja';
-  countryCode: string;
-  kind: 'city' | 'region';
-  names: readonly string[];
-  aliases: readonly string[];
-  localityAliases: readonly string[];
+  readonly countryCode: string;
+  readonly kind: 'city' | 'region';
+  readonly names: readonly string[];
 };
+
+/** A structured region match is positive evidence. Formatted addresses need not repeat it. */
 export function matchesDestination(
   place: PlaceDetails,
   destination: VerifiedDestination,
 ): boolean {
   return (
     place.countryCode === destination.countryCode &&
-    !!place.address?.trim() &&
-    addressIncludesDestination(
-      place.address!,
-      destination.localityAliases,
-      destination.kind,
-    ) &&
-    place.regions?.some(
-      (r) =>
-        r.kind === destination.kind &&
-        r.names.some((n) =>
-          destination.names.some(
-            (expected) =>
-              normalizeAdministrativeRegionLabel(n, destination.kind) ===
-              normalizeAdministrativeRegionLabel(expected, destination.kind),
-          ),
-        ),
-    ) === true
-  );
-}
-/** Classifier variants come only from the already verified destination. */
-export function addressIncludesDestination(
-  address: string,
-  aliases: readonly string[],
-  kind: 'city' | 'region',
-): boolean {
-  const compact = (value: string) =>
-    value.normalize('NFKC').toLowerCase().replace(/\s/g, '');
-  const normalized = compact(address);
-  return aliases.some((alias) =>
-    [alias, normalizeAdministrativeRegionLabel(alias, kind)].some((label) => {
-      const needle = compact(label);
-      return needle.length > 0 && normalized.includes(needle);
-    }),
+    (place.regions?.some(
+      ({ kind, names }) =>
+        kind === destination.kind &&
+        names.some((name) => matchesRegionLabel(name, destination)),
+    ) ??
+      false)
   );
 }
 
-export function matchesPlaceName(
-  names: string[],
-  source: TripCommandPlanAddPlaceSource,
-  destination?: VerifiedDestination,
+function matchesRegionLabel(
+  label: string,
+  destination: VerifiedDestination,
 ): boolean {
-  if (source.kind !== 'search') {
+  const key = normalizeAdministrativeRegionLabel(label, destination.kind);
+  return (
+    !!key &&
+    destination.names.some(
+      (name) =>
+        normalizeAdministrativeRegionLabel(name, destination.kind) === key,
+    )
+  );
+}
+
+export function matchesPlaceName(actual: string, expected: string): boolean {
+  const label = normalizePlaceText(expected);
+  const name = normalizePlaceText(actual);
+  return (
+    name === label ||
+    (/^[\p{Script=Hangul} ]+$/u.test(label) &&
+      name.replaceAll(' ', '') === label.replaceAll(' ', ''))
+  );
+}
+
+export function matchesPlaceLocality(
+  place: PlaceDetails,
+  locality: string,
+  destination: VerifiedDestination | undefined,
+): boolean {
+  if (destination && matchesRegionLabel(locality, destination)) {
     return true;
   }
-  const targets = [source.name, source.query].filter((n): n is string => !!n);
-  const stripRegion = (text: string): string => {
-    let words = normalizePlaceLabel(text).split(' ');
-    for (const alias of [...(destination?.aliases ?? [])].sort(
-      (a, b) => b.length - a.length,
-    )) {
-      const parts = normalizePlaceLabel(alias).split(' ');
-      if (parts.every((p) => words.includes(p))) {
-        words = words.filter((p) => !parts.includes(p));
-      }
-    }
-    return words.sort().join(' ');
-  };
-  return targets.some((target) =>
-    names.some(
-      (name) =>
-        normalizePlaceLabel(name) === normalizePlaceLabel(target) ||
-        (!!stripRegion(target) && stripRegion(name) === stripRegion(target)),
+  const localNames =
+    place.regions?.flatMap(({ kind, names }) =>
+      kind === 'country' ? [] : names,
+    ) ?? [];
+  const words = new Set(
+    normalizePlaceText([place.address ?? '', ...localNames].join(' ')).split(
+      ' ',
     ),
   );
+  return normalizePlaceText(locality)
+    .split(' ')
+    .every((part) => words.has(part));
+}
+
+function addressWords(value: string): string[] {
+  return (
+    value
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+(?:-\d+)*/gu) ?? []
+  );
+}
+
+/** Treat a numbered address fragment as a constraint only when the user supplied it. */
+export function requestedAddressWords(
+  source: Extract<TripCommandPlanAddPlaceSource, { kind: 'search' }>,
+  latest: string,
+  prior: string,
+): string[] {
+  const name = new Set(addressWords(source.name));
+  const query = addressWords(source.query);
+  const current = ` ${addressWords(latest).join(' ')} `;
+  const previous = ` ${addressWords(prior).join(' ')} `;
+  const supplied = new Set<string>();
+  for (const [index, word] of query.entries()) {
+    if (name.has(word) || !/\d/u.test(word)) {
+      continue;
+    }
+    for (const pair of [
+      query.slice(Math.max(0, index - 1), index + 1),
+      query.slice(index, index + 2),
+    ]) {
+      if (pair.length !== 2 || pair.some((part) => name.has(part))) {
+        continue;
+      }
+      const fragment = ` ${pair.join(' ')} `;
+      if (current.includes(fragment) || previous.includes(fragment)) {
+        pair.forEach((part) => supplied.add(part));
+      }
+    }
+    // A contiguous address label such as a numbered Japanese block may be one token.
+    if (
+      /\p{L}/u.test(word) &&
+      (current.includes(` ${word} `) || previous.includes(` ${word} `))
+    ) {
+      supplied.add(word);
+    }
+  }
+  return [...supplied];
+}
+
+export function matchesPlaceAddress(
+  place: PlaceDetails,
+  expected: readonly string[],
+): boolean {
+  const actual = new Set(addressWords(place.address ?? ''));
+  return expected.every((part) => actual.has(part));
 }

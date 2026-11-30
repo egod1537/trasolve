@@ -1,5 +1,6 @@
 import { commandFingerprint } from './commandFingerprint';
-import { NL } from '@/shared/i18n';
+import { L, NL } from '@/shared/i18n';
+import { hasOpenDialog, isWithinTopDialog } from '@/shared/ui/Dialog';
 import {
   useCallback,
   useEffect,
@@ -14,6 +15,7 @@ import {
 } from '@trasolve/shared';
 import { useTripData } from '../hooks/useTrip';
 import { useCommandRuntime } from './CommandProvider';
+import { UnconfirmedCommandError } from './commandRuntime';
 import { parseWorkspaceCommand } from './parseCommand';
 import { completeCommand } from './commandCompletion';
 export function useCommandConsole({
@@ -47,7 +49,11 @@ export function useCommandConsole({
   const run = useCallback(
     async (request: WorkspaceCommandRequest, expectedTrip?: string) => {
       if (expectedTrip && expectedTrip !== commandFingerprint(trip)) {
-        setError(NL('STALE_CONTEXT'));
+        setError(
+          L(
+            'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.tripHasChangedSinceItWas',
+          ),
+        );
         return;
       }
       setError(null);
@@ -66,12 +72,18 @@ export function useCommandConsole({
         onClose();
       }
       try {
-        const result = await runtime.execute(request);
+        const result = await runtime.execute(request, {
+          confirmEdit: expectedTrip !== undefined,
+        });
         if (result.handoff) {
           onClose();
         }
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : NL('COMMAND_FAILED'));
+        if (!(cause instanceof UnconfirmedCommandError)) {
+          setError(
+            cause instanceof Error ? cause.message : NL('COMMAND_FAILED'),
+          );
+        }
       }
     },
     [onClose, runtime, trip],
@@ -114,7 +126,7 @@ export function useCommandConsole({
   };
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.isComposing) {
+      if (event.isComposing || event.defaultPrevented) {
         return;
       }
       if (
@@ -122,6 +134,9 @@ export function useCommandConsole({
         (event.ctrlKey || event.metaKey) &&
         !event.altKey
       ) {
+        if (hasOpenDialog() && !isWithinTopDialog(inputRef.current)) {
+          return;
+        }
         event.preventDefault();
         if (open) {
           inputRef.current?.focus();

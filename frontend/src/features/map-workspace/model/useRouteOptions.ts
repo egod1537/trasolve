@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TravelMode,
   type RouteLocation,
@@ -9,7 +9,12 @@ import type {
   RouteEndpoint,
   RoutableMode,
 } from '../domain/routeDetails';
-import { toRouteQueryFailure, type RouteQueryState } from './routeQueryState';
+import {
+  isRetryableRouteQueryFailure,
+  toRouteQueryFailure,
+  toRouteQueryResult,
+  type RouteQueryState,
+} from './routeQueryState';
 
 export const ROUTE_MODES = [
   'straight',
@@ -72,49 +77,55 @@ export function useRouteOptions(
     // Switching tabs keeps requests alive; changing the query or closing cancels them.
     return () => session.request.abort();
   }, [context]);
+  const load = useCallback(
+    (session: Session, mode: RoutableMode) => {
+      const { signal } = session.request;
+      const origin = toLocation(fromLat, fromLng);
+      const destination = toLocation(toLat, toLng);
+      const publish = (state: RouteQueryState) => {
+        if (!signal.aborted) {
+          session.snapshot = {
+            ...session.snapshot,
+            states: { ...session.snapshot.states, [mode]: state },
+          };
+          setSnapshot(session.snapshot);
+        }
+      };
+      publish({ status: 'loading' });
+      void query(
+        { origin, destination, travelMode: TRAVEL_MODES[mode] },
+        signal,
+      ).then(
+        (routes) => publish(toRouteQueryResult(routes)),
+        (error: unknown) =>
+          publish({ status: 'error', failure: toRouteQueryFailure(error) }),
+      );
+    },
+    [fromLat, fromLng, toLat, toLng, query],
+  );
   useEffect(() => {
     const session = sessionRef.current;
     if (
-      !session ||
-      mode === 'straight' ||
-      session.snapshot.states[mode].status !== 'idle'
+      session?.snapshot.context === context &&
+      mode !== 'straight' &&
+      session.snapshot.states[mode].status === 'idle'
     ) {
+      load(session, mode);
+    }
+  }, [context, load, mode]);
+  const retry = () => {
+    const session = sessionRef.current;
+    if (session?.snapshot.context !== context || mode === 'straight') {
       return;
     }
-    const { signal } = session.request;
-    const origin = toLocation(fromLat, fromLng);
-    const destination = toLocation(toLat, toLng);
-    const publish = (state: RouteQueryState) => {
-      if (!signal.aborted) {
-        session.snapshot = {
-          ...session.snapshot,
-          states: { ...session.snapshot.states, [mode]: state },
-        };
-        setSnapshot(session.snapshot);
-      }
-    };
-    publish({ status: 'loading' });
-    void query(
-      { origin, destination, travelMode: TRAVEL_MODES[mode] },
-      signal,
-    ).then(
-      (routes) =>
-        publish(
-          routes.length
-            ? { status: 'ready', routes }
-            : {
-                status: 'error',
-                failure: {
-                  kind: 'not-found',
-                  code: 'ROUTE_NOT_FOUND',
-                  httpStatus: null,
-                },
-              },
-        ),
-      (error: unknown) =>
-        publish({ status: 'error', failure: toRouteQueryFailure(error) }),
-    );
-  }, [fromLat, fromLng, toLat, toLng, context, query, mode]);
+    const state = session.snapshot.states[mode];
+    if (
+      state.status === 'error' &&
+      isRetryableRouteQueryFailure(state.failure)
+    ) {
+      load(session, mode);
+    }
+  };
   const states = snapshot?.context === context ? snapshot.states : INITIAL;
-  return { states, key };
+  return { states, key, retry };
 }

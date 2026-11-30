@@ -161,7 +161,8 @@
   transition: background-color var(--motion-fast);
 }
 .map-place-search-results button:hover:not(:disabled),
-.map-place-search-results button:focus-visible {
+.map-place-search-results button:focus-visible,
+.map-place-search-results button[aria-selected='true'] {
   background: var(--color-surface-hover);
 }
 .map-place-search-results button:disabled {

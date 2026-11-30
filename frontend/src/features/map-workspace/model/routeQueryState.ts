@@ -13,6 +13,35 @@ export type RouteQueryState =
   | { status: 'ready'; routes: readonly MapRoute[] }
   | { status: 'error'; failure: RouteQueryFailure };
 
+export function toRouteQueryResult(
+  routes: readonly MapRoute[],
+): RouteQueryState {
+  return routes.length
+    ? { status: 'ready', routes }
+    : {
+        status: 'error',
+        failure: {
+          kind: 'not-found',
+          code: 'ROUTE_NOT_FOUND',
+          httpStatus: null,
+        },
+      };
+}
+
+export function isRetryableRouteQueryFailure(
+  failure: RouteQueryFailure,
+): boolean {
+  const { kind, httpStatus } = failure;
+  return (
+    kind === 'timeout' ||
+    (kind === 'unavailable' &&
+      (httpStatus === null ||
+        httpStatus === 408 ||
+        httpStatus === 429 ||
+        httpStatus >= 500))
+  );
+}
+
 export function toRouteQueryFailure(error: unknown): RouteQueryFailure {
   if (error instanceof DirectionsApiError) {
     return {

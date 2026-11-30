@@ -119,7 +119,8 @@
   white-space: nowrap;
 }
 
-.trip-last-saved.is-error {
+.trip-last-saved.is-error,
+.trip-last-saved.is-conflict {
   color: var(--color-danger);
 }
 

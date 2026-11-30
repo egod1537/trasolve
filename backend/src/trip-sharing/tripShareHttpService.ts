@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { z } from 'zod';
 import {
   updateTripShareRequestSchema,
   type ApiErrorResponse,
@@ -91,9 +92,17 @@ export class TripShareHttpService {
         const actorUserId = await this.currentUser.require(request);
         this.requireSameOrigin(request);
         this.requireEmptyBody(request);
+        const key = z
+          .uuidv4()
+          .optional()
+          .safeParse(request.headers['idempotency-key']);
+        if (!key.success) {
+          throw invalidTripShareRequest();
+        }
         return this.controller.copySharedTrip(
           actorUserId,
           this.decodePublicToken(encodedToken),
+          key.data?.toLowerCase(),
         );
       },
       201,

@@ -64,7 +64,6 @@ export function createApplyOptimizedScheduleCommand(
         ...place,
         time: stop.time,
         visitDurationMinutes: durationMinutes,
-        preferredDurationMinutes: durationMinutes,
       };
     });
     return trip;

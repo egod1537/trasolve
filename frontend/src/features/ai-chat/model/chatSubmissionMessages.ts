@@ -1,7 +1,13 @@
-import type { ChatResponse } from '@trasolve/shared';
-import type { UiChatMessage } from './chatTypes';
+import type {
+  ChatSubmissionResult,
+  ChatThreadError,
+  UiChatMessage,
+} from './chatTypes';
 import type { DebugDelayCommand } from './debugDelay';
-import { buildChatRequestMessages } from './chatThreads';
+import {
+  buildChatRequestMessages,
+  recoverPendingChatMessage,
+} from './chatThreads';
 import type {
   ChatSubmissionStore,
   SubmissionLogger,
@@ -14,7 +20,8 @@ export function appendSubmittedMessage(
   content: string,
   command: DebugDelayCommand,
   log: SubmissionLogger,
-): SubmittedMessages | null {
+  clearDraft: boolean,
+): { messageId: string; requestMessages: SubmittedMessages } | null {
   const submittedAt = Date.now();
   const message: UiChatMessage = {
     id: `user-${store.nextMessageIdRef.current++}`,
@@ -34,8 +41,13 @@ export function appendSubmittedMessage(
     logDroppedMessage(store, threadId, log);
     return null;
   }
-  const messages = [...current, message];
-  const requestMessages = buildChatRequestMessages(messages);
+  const requestMessages = buildChatRequestMessages([...current, message]);
+  const messages = [
+    ...current,
+    command.kind === 'invalid'
+      ? message
+      : { ...message, awaitingResponse: true as const },
+  ];
   store.threadMessagesRef.current.set(threadId, messages);
   log('USER_MESSAGE_APPENDED', { messageCount: messages.length });
   store.setThreads((threads) =>
@@ -45,28 +57,38 @@ export function appendSubmittedMessage(
             ...thread,
             messages,
             updatedAt: submittedAt,
-            error: command.kind === 'invalid' ? command.error : null,
+            error:
+              command.kind === 'invalid' ? { message: command.error } : null,
           }
         : thread,
     ),
   );
-  store.draftsRef.current = { ...store.draftsRef.current, [threadId]: '' };
-  store.setDrafts(store.draftsRef.current);
-  return requestMessages;
+  if (clearDraft) {
+    store.draftsRef.current = { ...store.draftsRef.current, [threadId]: '' };
+    store.setDrafts(store.draftsRef.current);
+  }
+  return { messageId: message.id, requestMessages };
 }
 
 export function appendChatAnswer(
   store: ChatSubmissionStore,
   threadId: string,
-  result: ChatResponse,
+  messageId: string,
+  result: ChatSubmissionResult,
   context: string | undefined,
   log: SubmissionLogger,
 ): void {
   const completedAt = Date.now();
   const message: UiChatMessage = {
     ...result.message,
+    ...(result.placeRecommendations
+      ? { placeRecommendations: result.placeRecommendations }
+      : {}),
     ...(result.followUps ? { followUps: result.followUps } : {}),
     ...(result.summary ? { summary: result.summary } : {}),
+    ...(result.toolProgress?.length
+      ? { toolProgress: result.toolProgress }
+      : {}),
     ...(result.webImages ? { webImages: result.webImages } : {}),
     id: `assistant-${store.nextMessageIdRef.current++}`,
     createdAt: completedAt,
@@ -87,7 +109,10 @@ export function appendChatAnswer(
     logDroppedMessage(store, threadId, log);
     return;
   }
-  const messages = [...latest, message];
+  const answered = latest.map((item) =>
+    item.id === messageId ? { ...item, awaitingResponse: undefined } : item,
+  );
+  const messages = [...answered, message];
   store.threadMessagesRef.current.set(threadId, messages);
   log('ASSISTANT_MESSAGE_APPENDED', { messageCount: messages.length });
   store.setThreads((threads) =>
@@ -97,6 +122,47 @@ export function appendChatAnswer(
         : thread,
     ),
   );
+}
+
+export function recoverChatSubmission(
+  store: ChatSubmissionStore,
+  threadId: string,
+  messageId: string,
+  error: ChatThreadError | null,
+): void {
+  const messages = store.threadMessagesRef.current.get(threadId);
+  if (!messages) {
+    return;
+  }
+  const draft = store.draftsRef.current[threadId] ?? '';
+  const recovery = recoverPendingChatMessage(
+    { messages, draft },
+    messageId,
+    error !== null,
+  );
+  if (recovery.messages === messages) {
+    return;
+  }
+  const isLatest = messages.at(-1)?.id === messageId;
+  store.threadMessagesRef.current.set(threadId, recovery.messages);
+  store.setThreads((threads) =>
+    threads.map((thread) =>
+      thread.id === threadId
+        ? {
+            ...thread,
+            messages: recovery.messages,
+            error: isLatest ? error : thread.error,
+          }
+        : thread,
+    ),
+  );
+  if (recovery.draft !== draft) {
+    store.draftsRef.current = {
+      ...store.draftsRef.current,
+      [threadId]: recovery.draft,
+    };
+    store.setDrafts(store.draftsRef.current);
+  }
 }
 
 function logDroppedMessage(

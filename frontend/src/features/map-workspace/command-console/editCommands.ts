@@ -1,9 +1,25 @@
-import type { Trip } from '@trasolve/shared';
+import type { Trip, WorkspaceCommandRequest } from '@trasolve/shared';
 import { resolvePlaceStyle } from '@/entities/place';
-import { defineTripCommand } from '../command/TripCommand';
+import { defineTripCommand, type TripCommand } from '../command/TripCommand';
+import {
+  createAddDayCommand,
+  createMoveDayCommand,
+  createMovePlaceCommand,
+  createRemovePlaceCommand,
+  createRenameDayCommand,
+  createRenameTripCommand,
+  createUpdateDayColorCommand,
+  createUpdateMemoCommand,
+  createUpdatePlaceCommand,
+  createUpdatePlaceStyleCommand,
+  createUpdatePolylineModesCommand,
+  createUpdateVisitTimeRangeCommand,
+} from '../command/tripCommands';
 import type { TripEditController } from '../controller/TripEditController';
 import type { useMapWorkspace } from '../model/useMapWorkspace';
-import type { CommandHandlers } from './commandRuntime';
+import type { CommandHandler, CommandHandlers } from './commandRuntime';
+import { L } from '@/shared/i18n';
+import { applyWorkspaceEdit } from './applyWorkspaceEdit';
 import {
   clockMinutes,
   colorValue,
@@ -22,31 +38,36 @@ export function createEditCommands(ctx: EditCommandContext): CommandHandlers {
     resolveDay(trip, value, ui.selectedDayId);
   const place = (value?: string | number) =>
     resolvePlace(trip, value, ui.selectedPlaceId);
-  const change = async (operation: Promise<boolean>) => {
+  const edit =
+    (
+      prepare: (args: WorkspaceCommandRequest['args']) => TripCommand,
+    ): CommandHandler =>
+    (args, signal, execution) =>
+      applyWorkspaceEdit(controller, trip, prepare(args), signal, execution);
+  const history = async (operation: Promise<boolean>, confirmEdit = false) => {
     if (!(await operation)) {
       throw new Error('CHANGE_REJECTED');
     }
-    return { data: { applied: true, saved: false } };
+    if (confirmEdit && !(await controller.save())) {
+      throw new Error(L('map:tripEditController.runSave.error.failedSaveTrip'));
+    }
+    return { data: { applied: true, saved: confirmEdit } };
   };
   const visibility = (value: string | number | undefined, hidden: boolean) => {
     const ids = new Set(
       String(value) === 'all' ? trip.days.map((d) => d.id) : [day(value).id],
     );
-    return change(
-      controller.executeBatch([
-        defineTripCommand((draft) => {
-          for (const d of draft.days) {
-            if (ids.has(d.id)) {
-              d.hidden = hidden;
-            }
-          }
-          return draft;
-        }),
-      ]),
-    );
+    return defineTripCommand((draft) => {
+      for (const d of draft.days) {
+        if (ids.has(d.id)) {
+          d.hidden = hidden;
+        }
+      }
+      return draft;
+    });
   };
   return {
-    'trip rename': (a) => change(controller.renameTrip(String(a.title))),
+    'trip rename': edit((a) => createRenameTripCommand(String(a.title).trim())),
     'day list': () => ({
       items: trip.days.map((d) => ({
         label: d.title,
@@ -61,7 +82,7 @@ export function createEditCommands(ctx: EditCommandContext): CommandHandlers {
         hidden: !!d.hidden,
       })),
     }),
-    'day add': (a) => change(controller.addDay(String(a.title))),
+    'day add': edit((a) => createAddDayCommand(String(a.title))),
     'day select': (a) => {
       const target = day(a.day);
       if (target.hidden) {
@@ -71,18 +92,20 @@ export function createEditCommands(ctx: EditCommandContext): CommandHandlers {
       ui.focusDay(target.id);
       return { data: { dayId: target.id } };
     },
-    'day rename': (a) =>
-      change(controller.renameDay(day(a.day).id, String(a.title))),
-    'day move': (a) => {
+    'day rename': edit((a) =>
+      createRenameDayCommand(day(a.day).id, String(a.title).trim()),
+    ),
+    'day move': edit((a) => {
       if (Number(a.order) > trip.days.length) {
         throw new Error('INVALID_ORDER');
       }
-      return change(controller.moveDay(day(a.day).id, Number(a.order) - 1));
-    },
-    'day show': (a) => visibility(a.day, false),
-    'day hide': (a) => visibility(a.day, true),
-    'day color': (a) =>
-      change(controller.updateDayColor(day(a.day).id, colorValue(a.color))),
+      return createMoveDayCommand(day(a.day).id, Number(a.order) - 1);
+    }),
+    'day show': edit((a) => visibility(a.day, false)),
+    'day hide': edit((a) => visibility(a.day, true)),
+    'day color': edit((a) =>
+      createUpdateDayColorCommand(day(a.day).id, colorValue(a.color)),
+    ),
     find: (a) => {
       const query = String(a.query).normalize('NFKC').toLocaleLowerCase();
       return {
@@ -101,11 +124,10 @@ export function createEditCommands(ctx: EditCommandContext): CommandHandlers {
         ),
       };
     },
-    'place rename': (a) =>
-      change(
-        controller.updatePlace(place(a.place).id, { name: String(a.title) }),
-      ),
-    'place move': (a) => {
+    'place rename': edit((a) =>
+      createUpdatePlaceCommand(place(a.place).id, { name: String(a.title) }),
+    ),
+    'place move': edit((a) => {
       const p = place(a.place);
       const target = day(a.day);
       const count = target.places.filter((item) => item.id !== p.id).length;
@@ -113,36 +135,33 @@ export function createEditCommands(ctx: EditCommandContext): CommandHandlers {
       if (order > count) {
         throw new Error('INVALID_ORDER');
       }
-      return change(controller.movePlace(p.id, target.id, order));
-    },
-    'place time': (a) => {
+      return createMovePlaceCommand(p.id, target.id, order);
+    }),
+    'place time': edit((a) => {
       const start = clockMinutes(String(a.start));
       const end = clockMinutes(String(a.end));
       if (end <= start || start % 10 || end % 10) {
         throw new Error('INVALID_VISIT_RANGE');
       }
-      return change(
-        controller.updateVisitTimeRange(
-          place(a.place).id,
-          String(a.start),
-          end - start,
-        ),
+      return createUpdateVisitTimeRangeCommand(
+        place(a.place).id,
+        String(a.start),
+        end - start,
       );
-    },
-    'place memo': (a) =>
-      change(controller.updateMemo(place(a.place).id, String(a.memo))),
-    'place color': (a) => {
+    }),
+    'place memo': edit((a) =>
+      createUpdateMemoCommand(place(a.place).id, String(a.memo)),
+    ),
+    'place color': edit((a) => {
       const p = place(a.place);
       const d = trip.days.find((d) => d.places.some((p2) => p2.id === p.id))!;
-      return change(
-        controller.updatePlaceStyle(p.id, {
-          ...resolvePlaceStyle(p.placeStyle, d.color),
-          color: colorValue(a.color),
-        }),
-      );
-    },
-    'place remove': (a) => change(controller.removePlace(place(a.place).id)),
-    'route mode': (a) => {
+      return createUpdatePlaceStyleCommand(p.id, {
+        ...resolvePlaceStyle(p.placeStyle, d.color),
+        color: colorValue(a.color),
+      });
+    }),
+    'place remove': edit((a) => createRemovePlaceCommand(place(a.place).id)),
+    'route mode': edit((a) => {
       const ids =
         a.day === undefined
           ? ui.selectedPolylineIds
@@ -150,14 +169,14 @@ export function createEditCommands(ctx: EditCommandContext): CommandHandlers {
       if (!ids.size) {
         throw new Error('ROUTE_REQUIRED');
       }
-      return change(
-        controller.updatePolylineModes(
-          [...ids],
-          String(a.mode) as 'walking' | 'transit' | 'driving' | 'straight',
-        ),
+      return createUpdatePolylineModesCommand(
+        [...ids],
+        String(a.mode) as 'walking' | 'transit' | 'driving' | 'straight',
       );
-    },
-    undo: () => change(controller.undo()),
-    redo: () => change(controller.redo()),
+    }),
+    undo: (_args, _signal, execution) =>
+      history(controller.undo(), execution?.confirmEdit),
+    redo: (_args, _signal, execution) =>
+      history(controller.redo(), execution?.confirmEdit),
   };
 }

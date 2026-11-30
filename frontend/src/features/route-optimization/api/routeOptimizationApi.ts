@@ -21,10 +21,11 @@ import {
   type RouteOptimizationProgress,
 } from '@/features/route-optimization/api/optimizationApiTypes';
 import {
-  getOptimizationJobState,
   getOptimizationResult,
   cancelOptimizationJob,
+  isOptimizationConnectionFailure,
   readResponseBody,
+  waitForOptimizationResult,
 } from '@/features/route-optimization/api/optimizationHttp';
 import {
   parseOptimizationJobEvent,
@@ -61,87 +62,52 @@ export async function optimizeDayRoute(
   const requestSignal = signal
     ? AbortSignal.any([signal, timeoutSignal])
     : timeoutSignal;
+  const jobId = parsedRequest.data.job_id;
   let requestDispatched = false;
-  let submittedJobId: string | null = null;
 
   try {
     requestSignal.throwIfAborted();
     requestDispatched = true;
-    const response = await fetch(withBillingMode(API_ROUTES.trouteOptimize), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...billingHeaders() },
-      body: JSON.stringify(parsedRequest.data),
-      signal: requestSignal,
-    });
-    const responseBody = await readResponseBody(response);
-    notifyBillingChanged();
-    if (!response.ok) {
-      const error = new RouteOptimizationApiError(
-        readBillingError(responseBody.body) ??
-          readApiError(
-            responseBody.body,
-            L(
-              'routeOptimization:routeOptimizationApi.error.optimizationRequestFailedHttp',
-              { status: response.status },
-            ),
-            parsedRequest.data,
-          ),
+    let submissionReceived = false;
+    try {
+      const immediate = await submitOptimization(
+        parsedRequest.data,
+        requestSignal,
       );
-      captureUnexpectedApiException(
-        new Error('ROUTE_OPTIMIZATION_UNEXPECTED_HTTP_ERROR'),
-        {
-          operation: 'route-optimization.submit',
-          httpStatus: response.status,
-        },
+      if (immediate) {
+        return immediate;
+      }
+      submissionReceived = true;
+      const terminal = await streamOptimizationJob(
+        jobId,
+        onProgress,
+        requestSignal,
       );
-      throw error;
+      if (terminal) {
+        return getOptimizationResult(terminal);
+      }
+    } catch (cause) {
+      const canReadBack = submissionReceived
+        ? isOptimizationConnectionFailure(cause)
+        : cause instanceof TypeError;
+      if (!canReadBack) {
+        throw cause;
+      }
     }
-    if (!responseBody.isJson) {
-      throw captureContractViolation(
-        'route-optimization.parse-submission',
-        L(
-          'routeOptimization:routeOptimizationApi.error.optimizationRequestResponseFormatIncorrect',
-        ),
-      );
-    }
-
-    const immediate = trouteOptimizeResponseSchema.safeParse(responseBody.body);
-    if (immediate.success) {
-      return immediate.data;
-    }
-
-    const submission = trouteJobSubmissionResponseSchema.safeParse(
-      responseBody.body,
-    );
-    if (!submission.success) {
-      throw captureContractViolation(
-        'route-optimization.validate-submission',
-        L(
-          'routeOptimization:routeOptimizationApi.error.optimizationRequestResponseFormatIncorrect',
-        ),
-      );
-    }
-    if (submission.data.job_id !== parsedRequest.data.job_id) {
-      throw captureContractViolation(
-        'route-optimization.validate-job-id',
-        L(
-          'routeOptimization:routeOptimizationApi.error.optimizationJobIdDoesNotMatch',
-        ),
-      );
-    }
-
-    submittedJobId = submission.data.job_id;
-    return await streamOptimizationJob(
-      submittedJobId,
+    const terminal = await waitForOptimizationResult(
+      jobId,
       onProgress,
       requestSignal,
+      submissionReceived,
     );
+    if (!submissionReceived) {
+      notifyBillingChanged();
+    }
+    return getOptimizationResult(terminal);
   } catch (cause) {
     if (requestSignal.aborted) {
       if (requestDispatched) {
-        await cancelOptimizationJob(
-          submittedJobId ?? parsedRequest.data.job_id,
-        );
+        await cancelOptimizationJob(jobId);
       }
       throw createAbortError(signal, timeoutSignal);
     }
@@ -156,11 +122,80 @@ export async function optimizeDayRoute(
   }
 }
 
+async function submitOptimization(
+  request: TrouteOptimizeRequest,
+  signal: AbortSignal,
+): Promise<TrouteOptimizeResponse | null> {
+  const response = await fetch(withBillingMode(API_ROUTES.trouteOptimize), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...billingHeaders() },
+    body: JSON.stringify(request),
+    signal,
+  });
+  const responseBody = await readResponseBody(response);
+  notifyBillingChanged();
+  if (!response.ok) {
+    const error = new RouteOptimizationApiError(
+      readBillingError(responseBody.body) ??
+        readApiError(
+          responseBody.body,
+          L(
+            'routeOptimization:routeOptimizationApi.error.optimizationRequestFailedHttp',
+            { status: response.status },
+          ),
+          request,
+        ),
+    );
+    captureUnexpectedApiException(
+      new Error('ROUTE_OPTIMIZATION_UNEXPECTED_HTTP_ERROR'),
+      {
+        operation: 'route-optimization.submit',
+        httpStatus: response.status,
+      },
+    );
+    throw error;
+  }
+  if (!responseBody.isJson) {
+    throw captureContractViolation(
+      'route-optimization.parse-submission',
+      L(
+        'routeOptimization:routeOptimizationApi.error.optimizationRequestResponseFormatIncorrect',
+      ),
+    );
+  }
+
+  const immediate = trouteOptimizeResponseSchema.safeParse(responseBody.body);
+  if (immediate.success) {
+    return immediate.data;
+  }
+
+  const submission = trouteJobSubmissionResponseSchema.safeParse(
+    responseBody.body,
+  );
+  if (!submission.success) {
+    throw captureContractViolation(
+      'route-optimization.validate-submission',
+      L(
+        'routeOptimization:routeOptimizationApi.error.optimizationRequestResponseFormatIncorrect',
+      ),
+    );
+  }
+  if (submission.data.job_id !== request.job_id) {
+    throw captureContractViolation(
+      'route-optimization.validate-job-id',
+      L(
+        'routeOptimization:routeOptimizationApi.error.optimizationJobIdDoesNotMatch',
+      ),
+    );
+  }
+  return null;
+}
+
 async function streamOptimizationJob(
   jobId: string,
   onProgress: (progress: RouteOptimizationProgress) => void,
   signal: AbortSignal,
-): Promise<TrouteOptimizeResponse> {
+): Promise<TrouteJobState | null> {
   signal.throwIfAborted();
   const response = await fetch(
     `${API_ROUTES.trouteJobs}/${encodeURIComponent(jobId)}/events`,
@@ -179,6 +214,8 @@ async function streamOptimizationJob(
           { status: response.status },
         ),
       ),
+      null,
+      response.status,
     );
     captureUnexpectedApiException(
       new Error('ROUTE_OPTIMIZATION_UNEXPECTED_HTTP_ERROR'),
@@ -218,9 +255,5 @@ async function streamOptimizationJob(
   });
   signal.throwIfAborted();
 
-  if (terminalState === null) {
-    terminalState = await getOptimizationJobState(jobId, signal);
-    onProgress(terminalState);
-  }
-  return getOptimizationResult(terminalState);
+  return terminalState;
 }

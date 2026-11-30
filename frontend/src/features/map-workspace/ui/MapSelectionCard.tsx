@@ -1,4 +1,5 @@
 import type { RefObject } from 'react';
+import { TRIP_DAY_MAX_PLACES } from '@trasolve/shared';
 import { AnchoredMapCard } from '@/map/components/AnchoredMapCard';
 import { GooglePlaceCard, TripPlaceCard } from '@/features/place-editor';
 import { TripPolylineCard } from '../components/viewport/TripPolylineCard';
@@ -7,6 +8,7 @@ import type { MapWorkspaceViewportProps } from './mapViewportProps';
 
 type Props = Pick<
   MapWorkspaceViewportProps,
+  | 'trip'
   | 'selectedGooglePlace'
   | 'selectedDayId'
   | 'selectedTripPlace'
@@ -43,6 +45,9 @@ export function MapSelectionCard(props: Props) {
     return null;
   }
   if (selectedGooglePlace) {
+    const day = props.trip.days.find(
+      (entry) => entry.id === props.selectedDayId,
+    );
     return (
       <AnchoredMapCard
         anchorId={`google:${selectedGooglePlace.placeId}`}
@@ -52,7 +57,10 @@ export function MapSelectionCard(props: Props) {
         <GooglePlaceCard
           key={selectedGooglePlace.placeId}
           selection={selectedGooglePlace}
-          activeDayId={props.selectedDayId}
+          activeDayId={day?.id ?? null}
+          canAddToActiveDay={
+            day !== undefined && day.places.length < TRIP_DAY_MAX_PLACES
+          }
           busy={props.tripMutationBusy}
           mutationError={props.mutationError}
           onClose={props.onCloseGooglePlace}

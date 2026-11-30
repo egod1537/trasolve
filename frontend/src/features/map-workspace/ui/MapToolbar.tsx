@@ -2,6 +2,7 @@ import { useLayoutMaxWidth } from '@/shared/hooks/useLayoutMaxWidth';
 import { useMobileNavigation } from '../model/MobileNavigation';
 import { MobileMapNavigation } from './MobileMapNavigation';
 import { AiCommands } from '../command-console/AiCommands';
+import { useCommandRuntime } from '../command-console/CommandProvider';
 import { memo, useCallback, useEffect, useState, type RefObject } from 'react';
 import type { PlaceDetails } from '@trasolve/shared';
 import type { GoogleMapHandle } from '@/map/types/googleMapComponent';
@@ -35,6 +36,7 @@ export const MapToolbar = memo(function MapToolbar({
   onMobileNavigate,
 }: Props) {
   const tutorial = useTutorial();
+  const { beforeNavigate } = useCommandRuntime();
   const guidedSearchActive = Boolean(
     tutorial?.active &&
     (tutorial.progress.step === 'search' ||
@@ -79,7 +81,7 @@ export const MapToolbar = memo(function MapToolbar({
       mapRef.current?.panTo(place.location);
       onSelectPlace(place);
       if (tutorial?.active && tutorial.progress.step === 'search') {
-        tutorial.step(3);
+        tutorial.step('add-place');
       }
     },
     [mapRef, onSelectPlace, tutorial],
@@ -108,6 +110,7 @@ export const MapToolbar = memo(function MapToolbar({
         />
         <MapUserControls
           onOpenTripPicker={onOpenTripPicker}
+          onBeforeLeave={beforeNavigate}
           showTokens={!mobile}
         />
       </div>

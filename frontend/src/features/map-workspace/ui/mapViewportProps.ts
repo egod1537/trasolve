@@ -5,6 +5,7 @@ import type {
   TripPolylineMode,
 } from '@trasolve/shared';
 import type { SelectedGooglePlace } from '@/entities/place';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 import type { GoogleMapHandle } from '@/map/types/googleMapComponent';
 import type {
   RouteComparisonData,
@@ -62,7 +63,7 @@ export type MapWorkspaceViewportProps = Omit<
     onUpdateTripPlaceMemo: (placeId: string, memo: string) => Promise<boolean>;
     onRenameTripPlace: (placeId: string, name: string) => Promise<boolean>;
     onUpdateTripPlaceStyle: (placeId: string, style: PlaceStyle) => void;
-    onRemoveTripPlace: (placeId: string) => Promise<boolean>;
+    onRemoveTripPlace: (placeId: string) => Promise<DeletionOutcome>;
     onCloseTripPolyline: () => void;
     onUpdateTripPolylineMode: (
       polylineId: string,
@@ -72,7 +73,9 @@ export type MapWorkspaceViewportProps = Omit<
       polylineIds: readonly string[],
       mode: TripPolylineMode,
     ) => Promise<boolean>;
-    onRemoveSelectedPlaces: (placeIds: readonly string[]) => Promise<boolean>;
+    onRemoveSelectedPlaces: (
+      placeIds: readonly string[],
+    ) => Promise<DeletionOutcome>;
     onClearSelection: () => void;
     onOpenTripPicker: () => void;
   };

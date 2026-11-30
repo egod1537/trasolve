@@ -3,6 +3,7 @@ import {
   type TripDay,
   type TripPlace,
 } from '@trasolve/shared';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 
 export type PlaceDetailPlace = Omit<TripPlace, 'location'>;
 
@@ -27,5 +28,5 @@ export type PlaceDetailEditorOptions = {
   onUpdateMemo?: (placeId: string, memo: string) => Promise<boolean>;
   onRename?: (placeId: string, name: string) => Promise<boolean> | void;
   onUpdateStyle?: (placeId: string, style: PlaceStyle) => void;
-  onRemove?: (placeId: string) => Promise<boolean>;
+  onRemove?: (placeId: string) => Promise<DeletionOutcome>;
 };

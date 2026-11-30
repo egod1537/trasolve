@@ -15,6 +15,7 @@ import {
 export type StoredTrouteJob = {
   state: TrouteJobState;
   request: TrouteOptimizeRequest | null;
+  ownerUserId?: string;
   createdAt: number;
   updatedAt: number;
   completedAt: number | null;
@@ -60,8 +61,14 @@ export class TrouteJobRepository {
   public constructor(private readonly clock: () => number = Date.now) {}
 
   public create(jobId: string): TrouteJobState;
-  public create(request: TrouteOptimizeRequest): TrouteJobState;
-  public create(input: string | TrouteOptimizeRequest): TrouteJobState {
+  public create(
+    request: TrouteOptimizeRequest,
+    ownerUserId?: string,
+  ): TrouteJobState;
+  public create(
+    input: string | TrouteOptimizeRequest,
+    ownerUserId?: string,
+  ): TrouteJobState {
     const parsedRequest =
       typeof input === 'string'
         ? null
@@ -100,6 +107,7 @@ export class TrouteJobRepository {
       request: parsedRequest?.success
         ? structuredClone(parsedRequest.data)
         : null,
+      ownerUserId,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
@@ -119,6 +127,10 @@ export class TrouteJobRepository {
 
   public has(jobId: string): boolean {
     return this.jobs.has(jobId);
+  }
+
+  public isOwnedBy(jobId: string, userId: string): boolean {
+    return this.jobs.get(jobId)?.ownerUserId === userId;
   }
 
   public getMirrorSnapshot(jobId: string): TrouteJobMirrorSnapshot {
@@ -225,6 +237,7 @@ export class TrouteJobRepository {
     const storedJob: StoredTrouteJob = {
       state,
       request: structuredClone(existing?.request ?? remote.request),
+      ownerUserId: existing?.ownerUserId,
       createdAt: remote.created_at,
       updatedAt: remote.updated_at,
       completedAt: remote.completed_at,

@@ -60,11 +60,13 @@ export async function getSharedTrip(
 
 export async function copySharedTrip(
   token: string,
+  idempotencyKey: string,
   signal?: AbortSignal,
 ): Promise<TripShareCopyResponse> {
   const parsedToken = tripShareTokenSchema.parse(token);
   const body = await request(buildSharedTripCopyApiRoute(parsedToken), {
     method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
     signal,
   });
   return tripShareCopyResponseSchema.parse(body);

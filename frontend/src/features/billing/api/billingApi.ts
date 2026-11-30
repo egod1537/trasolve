@@ -3,6 +3,7 @@ import {
   API_ROUTES,
   billingSummarySchema,
   checkoutSchema,
+  checkoutStatusSchema,
   type ConfirmPayment,
   type PaymentProductId,
 } from '@trasolve/shared';
@@ -57,6 +58,18 @@ export async function fetchBillingSummary(signal?: AbortSignal) {
 }
 export async function createCheckout(productId: PaymentProductId) {
   return checkoutSchema.parse(await billingRequest('/orders', { productId }));
+}
+export async function fetchCheckoutStatus(
+  orderId: string,
+  signal: AbortSignal,
+) {
+  return checkoutStatusSchema.parse(
+    await billingRequest(
+      `/orders/${encodeURIComponent(orderId)}`,
+      undefined,
+      signal,
+    ),
+  ).status;
 }
 export async function confirmCheckout(input: ConfirmPayment) {
   return billingSummarySchema.parse(await billingRequest('/confirm', input));

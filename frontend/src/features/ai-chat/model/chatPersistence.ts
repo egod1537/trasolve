@@ -1,10 +1,19 @@
-import { CHAT_LIMITS, chatResponseSchema } from '@trasolve/shared';
+import {
+  CHAT_LIMITS,
+  chatResponseSchema,
+  chatToolProgressSchema,
+} from '@trasolve/shared';
 import {
   type UiChatMessage,
   type PersistedProductChat,
 } from '@/features/ai-chat/model/chatTypes';
+import { recoverPendingChatMessage } from './chatThreads';
 
 export const MAX_REQUEST_CONTEXT_LENGTH = 100_000;
+
+const savedToolProgressSchema = chatToolProgressSchema
+  .array()
+  .max(CHAT_LIMITS.toolProgress);
 
 export function readProductChat(
   key: string | undefined,
@@ -31,7 +40,14 @@ export function readProductChat(
       if (!item || typeof item !== 'object') {
         return null;
       }
-      const message = item as Record<string, unknown>;
+      const { placeRecommendations, ...message } = item as Record<
+        string,
+        unknown
+      >;
+      const savedRecommendations =
+        chatResponseSchema.shape.placeRecommendations.safeParse(
+          placeRecommendations,
+        );
       if (
         typeof message.id !== 'string' ||
         !/^(user|assistant)-[1-9]\d*$/.test(message.id) ||
@@ -48,23 +64,46 @@ export function readProductChat(
       ) {
         return null;
       }
-      const { requestContext, followUps, summary, webImages, ...rest } =
-        message;
+      const {
+        awaitingResponse,
+        requestContext,
+        followUps,
+        summary,
+        webImages,
+        toolProgress,
+        ...rest
+      } = message;
       const savedFollowUps =
         chatResponseSchema.shape.followUps.safeParse(followUps);
       const savedSummary = chatResponseSchema.shape.summary.safeParse(summary);
       const savedWebImages =
         chatResponseSchema.shape.webImages.safeParse(webImages);
+      const savedToolProgress = savedToolProgressSchema.safeParse(toolProgress);
       messages.push({
         ...(rest as UiChatMessage),
+        ...(awaitingResponse === true && message.role === 'user'
+          ? { awaitingResponse: true }
+          : {}),
         ...(savedFollowUps.success && savedFollowUps.data
           ? { followUps: savedFollowUps.data }
           : {}),
         ...(savedSummary.success && savedSummary.data
           ? { summary: savedSummary.data }
           : {}),
+        ...(savedToolProgress.success
+          ? {
+              toolProgress: savedToolProgress.data.filter(
+                ({ status }) => status !== 'running',
+              ),
+            }
+          : {}),
         ...(savedWebImages.success && savedWebImages.data
           ? { webImages: savedWebImages.data }
+          : {}),
+        ...(message.role === 'assistant' &&
+        savedRecommendations.success &&
+        savedRecommendations.data
+          ? { placeRecommendations: savedRecommendations.data }
           : {}),
         // Only a well-formed string is trusted; anything else is dropped so a
         // consumer treats the answer as having no verifiable request context.
@@ -74,7 +113,13 @@ export function readProductChat(
           : {}),
       });
     }
-    return { messages, draft: value.draft };
+    return messages.reduce(
+      (chat, message) =>
+        message.awaitingResponse
+          ? recoverPendingChatMessage(chat, message.id, true)
+          : chat,
+      { messages, draft: value.draft },
+    );
   } catch {
     return null;
   }

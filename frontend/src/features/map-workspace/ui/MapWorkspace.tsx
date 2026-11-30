@@ -11,7 +11,6 @@ import { createTripViewMapper } from '@/entities/trip';
 import { useMapWorkspace } from '@/features/map-workspace/model/useMapWorkspace';
 import { useSelectedGooglePlace } from '@/features/place-editor';
 import { useTripEditController } from '@/features/map-workspace/hooks/useTrip';
-import { useTripHistoryShortcuts } from '@/features/map-workspace/hooks/useTripHistoryShortcuts';
 import { useTripHistoryState } from '@/features/map-workspace/hooks/useTripHistoryState';
 import { LayerPanel } from '@/features/map-workspace/components/layer-panel/LayerPanel';
 import { ReadonlyLayerPanel } from '@/features/map-workspace/components/layer-panel/ReadonlyLayerPanel';
@@ -58,29 +57,27 @@ function EditableMapWorkspace({
   const L = useL();
   const trip = useTripData();
   const tutorial = useTutorial();
-  const tutorialDayCount = useRef(trip.days.length);
   useEffect(() => {
     if (
       tutorial?.active &&
       ['search', 'add-place'].includes(tutorial.progress.step) &&
       !trip.days.some((day) => !day.hidden)
     ) {
-      tutorial.step(1);
+      tutorial.step('days');
     }
     if (
       tutorial?.active &&
       tutorial.progress.step === 'days' &&
-      trip.days.length > tutorialDayCount.current
+      tutorial.progress.tripId === trip.id &&
+      trip.days.length > 0
     ) {
       tutorial.completeStep('days');
     }
-    tutorialDayCount.current = trip.days.length;
-  }, [tutorial, trip.days]);
+  }, [tutorial, trip.days, trip.id]);
   const controller = useTripEditController();
   const { canUndo, canRedo } = useTripHistoryState(controller);
   const ui = useMapWorkspace(trip, controller);
   const comparison = useRouteComparison(trip, controller, ui.selectDay);
-  useTripHistoryShortcuts(controller, comparison.view === null);
   const googlePlace = useSelectedGooglePlace();
   const sidebarRef = useRef<HTMLElement>(null);
   const comparisonSidebarRef = useRef<HTMLElement>(null);

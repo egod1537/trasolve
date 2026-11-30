@@ -1,7 +1,8 @@
 import { tripCommandPlanSchema, type TripCommandPlan } from '@trasolve/shared';
+import { findUnsupportedOperation } from './TripCommandPlanValidation';
 
 export type TripCommandPlanParseFailure = Readonly<{
-  kind: 'json_parse' | 'schema_invalid';
+  kind: 'json_parse' | 'schema_invalid' | 'unsupported_operation';
   timings: Readonly<{
     jsonParseMs: number;
     schemaValidationMs: number;
@@ -54,7 +55,9 @@ export function parseTripCommandPlanText(
     return {
       success: false,
       error: {
-        kind: 'schema_invalid',
+        kind: findUnsupportedOperation(value)
+          ? 'unsupported_operation'
+          : 'schema_invalid',
         timings: { jsonParseMs, schemaValidationMs },
       },
     };

@@ -97,9 +97,128 @@
   border-top: 1px solid var(--color-border-floating);
   border-left: 1px solid var(--color-border-floating);
 }
+body.tutorial-route-optimization .driver-overlay {
+  opacity: 0;
+}
+body.tutorial-route-optimization .route-optimization-modal-backdrop {
+  background: transparent;
+}
 .tutorial-preferences {
   display: grid;
   gap: 10px;
+}
+.tutorial-reentry-actions {
+  position: fixed;
+  z-index: 800;
+  top: 50%;
+  right: max(1rem, env(safe-area-inset-right));
+  display: grid;
+  width: max-content;
+  gap: 8px;
+  transform: translateY(-19px);
+}
+.tutorial-reentry-actions[data-layout-obscured='true'] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.tutorial-reentry-actions .ui-button {
+  width: 100%;
+  box-shadow: var(--shadow-map-overlay);
+}
+.tutorial-survey-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(720px, calc(100vw - 2rem));
+  height: min(760px, calc(100dvh - 2rem));
+  overflow: hidden;
+  box-shadow: var(--shadow-map-overlay);
+}
+.tutorial-survey-dialog-header,
+.tutorial-survey-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  background: var(--color-map-overlay-surface);
+}
+.tutorial-survey-dialog-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--color-border);
+}
+.tutorial-survey-dialog-header h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.tutorial-survey-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--color-surface);
+}
+.tutorial-survey-dialog-actions {
+  justify-content: flex-end;
+  border-top: 1px solid var(--color-border);
+}
+.tutorial-exit-dialog {
+  display: grid;
+  box-sizing: border-box;
+  width: min(400px, calc(100vw - 2rem));
+  gap: 24px;
+  padding: 24px;
+  box-shadow: var(--shadow-map-overlay);
+}
+.tutorial-exit-heading {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.tutorial-exit-copy {
+  display: grid;
+  gap: 8px;
+}
+.tutorial-exit-copy h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.tutorial-exit-copy p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.tutorial-exit-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: 12px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.tutorial-exit-icon svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+.tutorial-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.tutorial-dialog-actions .ui-button {
+  min-width: 76px;
 }
 @media (max-width: 700px) {
   .driver-popover.trasolve-tutorial {
@@ -107,6 +226,25 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 18px;
+  }
+  .tutorial-reentry-actions {
+    top: max(calc(4.5rem + env(safe-area-inset-top)), calc(50% - 10.5rem));
+    right: max(0.75rem, env(safe-area-inset-right));
+    transform: none;
+  }
+  .tutorial-survey-dialog {
+    width: calc(100vw - 1.5rem);
+    height: calc(100dvh - 1.5rem);
+  }
+  .tutorial-survey-dialog-actions .ui-button {
+    flex: 1;
+  }
+  .tutorial-exit-dialog {
+    gap: 20px;
+    padding: 20px;
+  }
+  .tutorial-dialog-actions .ui-button {
+    flex: 1;
   }
 }
 @media (prefers-reduced-motion: reduce) {

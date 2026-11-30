@@ -14,6 +14,11 @@ export type StoredTripHandle = {
   readonly revision: string;
 };
 
+export type CreateTripOptions = {
+  idempotencyKey?: string;
+  template?: 'none';
+};
+
 export class TripApiError extends Error {
   public constructor(
     public readonly status: number,
@@ -41,7 +46,13 @@ async function request(
   method: string,
   input?: TripInput,
   signal?: AbortSignal,
-  expectedRevision?: string,
+  {
+    expectedRevision,
+    idempotencyKey,
+  }: {
+    expectedRevision?: string;
+    idempotencyKey?: string;
+  } = {},
 ): Promise<ResponseResult> {
   const payload =
     input === undefined ? undefined : tripInputSchema.parse(input);
@@ -51,6 +62,9 @@ async function request(
   }
   if (expectedRevision) {
     headers['If-Match'] = formatEtag(expectedRevision);
+  }
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
   }
   const timeout = AbortSignal.timeout(20000);
   let response: Response;
@@ -101,8 +115,15 @@ export async function getTrip(
 export async function createTrip(
   input: TripInput,
   signal?: AbortSignal,
+  options?: CreateTripOptions,
 ): Promise<StoredTripHandle> {
-  const result = await request(API_ROUTES.trips, 'POST', input, signal);
+  const path =
+    options?.template === 'none'
+      ? `${API_ROUTES.trips}?template=none`
+      : API_ROUTES.trips;
+  const result = await request(path, 'POST', input, signal, {
+    idempotencyKey: options?.idempotencyKey,
+  });
   return createHandle(result);
 }
 
@@ -112,13 +133,9 @@ export async function saveTrip(
   input: TripInput,
   signal?: AbortSignal,
 ): Promise<StoredTripHandle> {
-  const result = await request(
-    path(tripId),
-    'PUT',
-    input,
-    signal,
+  const result = await request(path(tripId), 'PUT', input, signal, {
     expectedRevision,
-  );
+  });
   return createHandle(result);
 }
 
@@ -127,13 +144,9 @@ export async function deleteTrip(
   expectedRevision: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  const result = await request(
-    path(tripId),
-    'DELETE',
-    undefined,
-    signal,
+  const result = await request(path(tripId), 'DELETE', undefined, signal, {
     expectedRevision,
-  );
+  });
   return parseRevision(result.response);
 }
 

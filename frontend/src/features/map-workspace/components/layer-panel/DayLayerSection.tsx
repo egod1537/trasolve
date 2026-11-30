@@ -39,7 +39,6 @@ export const DayLayerSection = memo(function DayLayerSection({
   onToggleDayVisibility,
   reorder,
   dayIndex,
-  layerItemDayPreviewOffset,
   dayReorder,
   dayDropIndicator,
   onBeforeLayerItemDrag,
@@ -47,6 +46,7 @@ export const DayLayerSection = memo(function DayLayerSection({
   detailPlaceId,
   detailPolylineId,
   onRenameDay,
+  onImportDayFile,
   onUpdateDayColor,
   onShuffleDayPlaces,
   onRequestDeleteDay,
@@ -69,7 +69,7 @@ export const DayLayerSection = memo(function DayLayerSection({
     !!dragState &&
     dragState.targetDayId === day.id &&
     day.layerItems.length === 0;
-  let dayPreviewOffset = layerItemDayPreviewOffset;
+  let dayPreviewOffset = 0;
   if (dayDragState) {
     if (dayDragging) {
       dayPreviewOffset = dayDragState.currentY - dayDragState.startY;
@@ -202,9 +202,8 @@ export const DayLayerSection = memo(function DayLayerSection({
         {expanded && day.places.length === 0 && day.layerItems.length === 0 && (
           <li className="trip-day-file-action">
             <DayFileImport
-              dayId={day.id}
-              dayTitle={day.title}
               disabled={!visible}
+              onOpen={() => onImportDayFile({ id: day.id, title: day.title })}
             />
           </li>
         )}
@@ -240,12 +239,7 @@ export const DayLayerSection = memo(function DayLayerSection({
             const dragging =
               dragState?.sourceDayId === day.id &&
               dragState.placeId === place.id;
-            const previewOffset = getPreviewOffset(
-              day.id,
-              place.id,
-              dragState,
-              layerItemDayPreviewOffset,
-            );
+            const previewOffset = getPreviewOffset(day.id, place.id, dragState);
             const routeRole =
               startPlaceId === place.id
                 ? 'start'

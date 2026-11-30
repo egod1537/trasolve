@@ -17,6 +17,7 @@ export class RouteOptimizationApiError extends Error {
   public constructor(
     message: string,
     public readonly trouteError: TrouteErrorPayload | null = null,
+    public readonly httpStatus?: number,
   ) {
     super(message);
     this.name = 'RouteOptimizationApiError';

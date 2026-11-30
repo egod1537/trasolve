@@ -27,3 +27,17 @@ export function buildMapWorkspaceTripPath(tripId: string): string {
   const parsedTripId = tripIdSchema.parse(tripId);
   return `/map?trip=${encodeURIComponent(parsedTripId)}`;
 }
+
+export function replaceMapWorkspaceTripId(tripId: string | null): void {
+  const { history, location } = window;
+  const url = new URL(location.href);
+  if (url.searchParams.get('trip') === tripId) {
+    return;
+  }
+  if (tripId === null) {
+    url.searchParams.delete('trip');
+  } else {
+    url.searchParams.set('trip', tripId);
+  }
+  history.replaceState(history.state, '', url);
+}

@@ -7,10 +7,15 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react';
-import { ANALYTICS_SCREENS, ANALYTICS_TARGETS } from '@trasolve/shared';
+import {
+  ANALYTICS_SCREENS,
+  ANALYTICS_TARGETS,
+  TRIP_MAX_DAYS,
+} from '@trasolve/shared';
 import { TripSaveStatus } from './TripSaveStatus';
 import type { Trip } from '@/entities/trip';
 import { InlineRename } from '@/shared/ui/InlineRename';
+import { hasOpenDialog } from '@/shared/ui/Dialog';
 import { useL } from '@/shared/i18n';
 import { trackEvent } from '@/shared/analytics';
 import { TripExportDialog } from '../../files/TripFileDialogs';
@@ -18,6 +23,7 @@ import { TripExportDialog } from '../../files/TripFileDialogs';
 type Props = {
   trip: Trip;
   onAddLayer: () => void;
+  addDayButtonRef: RefObject<HTMLButtonElement | null>;
   onShareTrip: () => void;
   shareButtonRef: RefObject<HTMLButtonElement | null>;
   onRenameTrip: (title: string) => void;
@@ -34,6 +40,7 @@ function ActionIcon({ children }: { children: ReactNode }) {
 export const LayerPanelHeader = memo(function LayerPanelHeader({
   trip,
   onAddLayer,
+  addDayButtonRef,
   onShareTrip,
   shareButtonRef,
   onRenameTrip,
@@ -62,7 +69,7 @@ export const LayerPanelHeader = memo(function LayerPanelHeader({
       }
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') {
+      if (event.key !== 'Escape' || event.defaultPrevented || hasOpenDialog()) {
         return;
       }
       event.preventDefault();
@@ -153,10 +160,12 @@ export const LayerPanelHeader = memo(function LayerPanelHeader({
 
       <div className="trip-panel-header-actions" data-tutorial="trip-actions">
         <button
+          ref={addDayButtonRef}
           type="button"
           className="trip-panel-header-action"
           aria-label={L('map:layer.add')}
           data-tutorial="add-day"
+          disabled={trip.days.length >= TRIP_MAX_DAYS}
           onClick={onAddLayer}
         >
           <ActionIcon>

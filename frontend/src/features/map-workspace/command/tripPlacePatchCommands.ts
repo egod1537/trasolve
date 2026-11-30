@@ -79,26 +79,11 @@ export function createPlacePatchCommand(
   placeId: string,
   patch: Partial<PlaceInput>,
 ): TripCommand {
-  const placePatch = synchronizePlaceDurations(structuredClone(patch));
+  const placePatch = structuredClone(patch);
   return defineTripCommand((trip) => {
     Object.assign(findPlace(trip, placeId), placePatch);
     return trip;
   });
-}
-
-export function synchronizePlaceDurations(
-  patch: Partial<PlaceInput>,
-): Partial<PlaceInput> {
-  const durationMinutes =
-    patch.preferredDurationMinutes ?? patch.visitDurationMinutes;
-  if (durationMinutes === undefined) {
-    return patch;
-  }
-  return {
-    ...patch,
-    visitDurationMinutes: durationMinutes,
-    preferredDurationMinutes: durationMinutes,
-  };
 }
 
 export function findPlace(trip: Trip, placeId: string): TripPlace {

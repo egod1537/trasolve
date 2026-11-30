@@ -57,39 +57,3 @@ export function getDayDropIndicator(
   const lastDay = stationaryDays.at(-1);
   return lastDay ? { dayId: lastDay.id, position: 'after' } : null;
 }
-
-export function getLayerItemDayPreviewOffset(
-  days: TripDay[],
-  dragState: PlaceDragState | null,
-  dayIndex: number,
-): number {
-  if (!dragState || dragState.sourceDayId === dragState.targetDayId) {
-    return 0;
-  }
-
-  const sourceDayIndex = days.findIndex(
-    (day) => day.id === dragState.sourceDayId,
-  );
-  const targetDayIndex = days.findIndex(
-    (day) => day.id === dragState.targetDayId,
-  );
-  if (sourceDayIndex < 0 || targetDayIndex < 0) {
-    return 0;
-  }
-
-  if (
-    sourceDayIndex < targetDayIndex &&
-    dayIndex > sourceDayIndex &&
-    dayIndex <= targetDayIndex
-  ) {
-    return -dragState.sourceHeight;
-  }
-  if (
-    sourceDayIndex > targetDayIndex &&
-    dayIndex > targetDayIndex &&
-    dayIndex <= sourceDayIndex
-  ) {
-    return dragState.sourceHeight;
-  }
-  return 0;
-}

@@ -156,8 +156,8 @@ export class TrouteHttpService {
 
       this.externalApiPolicy.resolve('troute', 'submit-job');
 
-      const submit = async () => {
-        this.jobs.create(optimizeRequest!);
+      const submit = async (ownerUserId?: string) => {
+        this.jobs.create(optimizeRequest!, ownerUserId);
         createdJobId = optimizeRequest!.job_id;
         this.jobs.markGatewayRequestStarted(createdJobId);
         return this.client!.submitJob(optimizeRequest!);

@@ -1,5 +1,5 @@
 import { withMobileLayout } from '@/shared/config/mobileLayout';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AuthUser, GoogleOAuthResult } from '@trasolve/shared';
 import { consumeGoogleOAuthResult } from '@/features/auth/api/googleOAuth';
 import {
@@ -15,6 +15,8 @@ import {
 } from './lastLoginProvider';
 import { L } from '@/shared/i18n';
 import { AUTH_SESSION_EVENT } from '@/shared/api/authEvents';
+import { enterDemo, fetchDemoStatus } from '../api/demo';
+import type { DemoStatus } from '@trasolve/shared';
 
 export type CurrentUserState =
   | { status: 'loading' }
@@ -57,29 +59,61 @@ const oauthErrorMessages: Record<
  * the OAuth round trip (`?oauth=complete`) when this page is the one the
  * backend redirected back to after either login provider.
  */
-export function useCurrentUser() {
+export function useCurrentUser({ reportSessionFailure = false } = {}) {
   const openLoginDialog = useLoginDialog();
   const [state, setState] = useState<CurrentUserState>({ status: 'loading' });
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const refreshRevision = useRef(0);
 
   const refresh = useCallback(async () => {
+    const revision = ++refreshRevision.current;
+    const demoRequest = fetchDemoStatus().catch(() => null);
     try {
       const user = await fetchCurrentUser();
+      const demo = user ? undefined : await demoRequest;
+      if (revision !== refreshRevision.current) {
+        return;
+      }
       if (user && !readLastLoginProvider()) {
         rememberLastLoginProvider(user.loginProvider);
       }
       setState(user ? { status: 'signed-in', user } : { status: 'signed-out' });
+      setSessionUnavailable(false);
+      const resolvedDemo = demo === undefined ? await demoRequest : demo;
+      if (revision === refreshRevision.current) {
+        setDemoStatus(resolvedDemo);
+      }
     } catch {
-      setState({ status: 'signed-out' });
+      if (revision !== refreshRevision.current) {
+        return;
+      }
+      if (reportSessionFailure) {
+        setSessionUnavailable(true);
+      } else {
+        setState((current) =>
+          current.status === 'loading' ? { status: 'signed-out' } : current,
+        );
+      }
     }
-  }, []);
+  }, [reportSessionFailure]);
+
+  const retrySession = useCallback(() => {
+    setSessionUnavailable(false);
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
     const reload = () => {
       void refresh();
     };
     window.addEventListener(AUTH_SESSION_EVENT, reload);
-    return () => window.removeEventListener(AUTH_SESSION_EVENT, reload);
+    window.addEventListener('online', reload);
+    return () => {
+      window.removeEventListener(AUTH_SESSION_EVENT, reload);
+      window.removeEventListener('online', reload);
+    };
   }, [refresh]);
 
   useEffect(() => {
@@ -142,6 +176,7 @@ export function useCurrentUser() {
 
     return () => {
       cancelled = true;
+      refreshRevision.current += 1;
     };
   }, [refresh]);
 
@@ -173,13 +208,62 @@ export function useCurrentUser() {
     [],
   );
 
+  const loginAsDemo = useCallback(
+    async (
+      returnTo = window.location.pathname,
+      options: { requested: boolean; reset?: boolean },
+    ) => {
+      returnTo = withMobileLayout(returnTo);
+      setAuthNotice(null);
+      try {
+        const result = await enterDemo(
+          options.requested,
+          options.reset === true,
+        );
+        setDemoStatus(result.status);
+        setState({ status: 'signed-in', user: result.user });
+        if (returnTo !== window.location.pathname + window.location.search) {
+          window.location.assign(returnTo);
+        }
+      } catch {
+        setState({ status: 'signed-out' });
+        setAuthNotice(
+          L('auth:useCurrentUser.text.failedLoadLoginResultsTryAgain'),
+        );
+      }
+    },
+    [],
+  );
+
   const logout = useCallback(async () => {
     await requestLogout();
     setState({ status: 'signed-out' });
   }, []);
 
   return useMemo(
-    () => ({ state, login, loginAsGuest, logout, refresh, authNotice }),
-    [state, login, loginAsGuest, logout, refresh, authNotice],
+    () => ({
+      state,
+      demoStatus,
+      login,
+      loginAsGuest,
+      loginAsDemo,
+      logout,
+      refresh,
+      retrySession,
+      sessionUnavailable,
+      authNotice,
+    }),
+    [
+      state,
+      demoStatus,
+      login,
+      loginAsGuest,
+      loginAsDemo,
+      logout,
+      refresh,
+      retrySession,
+      sessionUnavailable,
+      authNotice,
+    ],
   );
 }

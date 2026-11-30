@@ -1,12 +1,13 @@
-import { useId, useRef, useState } from 'react';
-import { useTripError } from '@/features/map-workspace/hooks/useTrip';
+import { useId, useRef } from 'react';
+import { useDeletionConfirmation } from '@/shared/hooks/useDeletionConfirmation';
+import type { DeletionOutcome } from '@/shared/types/deletionOutcome';
 import { useL } from '@/shared/i18n';
 import { Dialog } from '@/shared/ui/Dialog';
 import { Button } from '@/shared/ui/Button';
 
 type Props = {
   day: { id: string; title: string };
-  onRemove: (dayId: string) => Promise<boolean>;
+  onRemove: (dayId: string) => Promise<DeletionOutcome>;
   onClose: () => void;
   onRemoved: () => void;
 };
@@ -16,33 +17,17 @@ export function DayDeleteDialog({ day, onRemove, onClose, onRemoved }: Props) {
   const titleId = useId();
   const descriptionId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const pendingRef = useRef(false);
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const mutationError = useTripError();
+  const deletion = useDeletionConfirmation(() => onRemove(day.id), onRemoved);
+  const verifying = deletion.status === 'unknown_commit';
+  const conflict = deletion.status === 'conflict';
+  const error = conflict
+    ? L(
+        'map:tripCommandPlanExecutor.executePreparedTripCommandPlan.message.tripHasChangedSinceItWas',
+      )
+    : L('map:tripEditController.runSave.error.failedSaveTrip');
   const close = () => {
-    if (!pendingRef.current) {
+    if (!deletion.busy) {
       onClose();
-    }
-  };
-  const remove = async () => {
-    if (pendingRef.current) {
-      return;
-    }
-    pendingRef.current = true;
-    setPending(true);
-    setFailed(false);
-    try {
-      if (await onRemove(day.id)) {
-        onRemoved();
-      } else {
-        setFailed(true);
-      }
-    } catch {
-      setFailed(true);
-    } finally {
-      pendingRef.current = false;
-      setPending(false);
     }
   };
 
@@ -53,7 +38,7 @@ export function DayDeleteDialog({ day, onRemove, onClose, onRemoved }: Props) {
       labelledBy={titleId}
       describedBy={descriptionId}
       initialFocusRef={cancelRef}
-      busy={pending}
+      busy={deletion.busy}
       onClose={close}
     >
       <h2 id={titleId}>
@@ -65,21 +50,20 @@ export function DayDeleteDialog({ day, onRemove, onClose, onRemoved }: Props) {
           { placeName: day.title },
         )}
       </p>
-      {failed && (
-        <p role="alert">
-          {mutationError ?? L('map:layerBulkActionBar.text.taskFailed')}
-        </p>
+      {deletion.status !== 'idle' && !deletion.busy && (
+        <p role="alert">{error}</p>
       )}
       <div className="trip-day-delete-actions">
-        <Button ref={cancelRef} disabled={pending} onClick={close}>
+        <Button ref={cancelRef} disabled={deletion.busy} onClick={close}>
           {L('common:action.cancel')}
         </Button>
         <Button
-          variant="danger"
-          loading={pending}
-          onClick={() => void remove()}
+          variant={verifying ? 'primary' : 'danger'}
+          disabled={conflict}
+          loading={deletion.busy}
+          onClick={() => void deletion.submit()}
         >
-          {L('common:action.delete')}
+          {verifying ? L('common:action.refresh') : L('common:action.delete')}
         </Button>
       </div>
     </Dialog>

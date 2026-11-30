@@ -1,15 +1,13 @@
 import { ScrollArea } from '@/shared/ui/ScrollArea';
-import {
-  memo,
-  useLayoutEffect,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { memo, useLayoutEffect, useState, type RefObject } from 'react';
 import { useL } from '@/shared/i18n';
+import { ChatErrorMessage } from '../ChatErrorMessage';
 import type { ChatThread, UiChatMessage } from '../../model/chatTypes';
 import type { PendingChatResponse } from '../../model/useChatV2Transport';
-import { ChatAssistantBody } from '../ChatAssistantBody';
+import {
+  ChatAssistantBody,
+  type RenderChatAssistantActions,
+} from '../ChatAssistantBody';
 import { ChatMarkdown } from '../ChatMarkdown';
 import { ChatV2Progress } from './ChatV2Progress';
 import { ChatWebImages } from './ChatWebImages';
@@ -22,7 +20,8 @@ type Props = {
   sending: boolean;
   messagesRef: RefObject<HTMLDivElement | null>;
   onSuggestion: (text: string) => void;
-  renderAssistantActions?: (content: string, context?: string) => ReactNode;
+  onFollowUp: (text: string) => void;
+  renderAssistantActions?: RenderChatAssistantActions;
 };
 
 export const ChatV2Messages = memo(function ChatV2Messages({
@@ -31,6 +30,7 @@ export const ChatV2Messages = memo(function ChatV2Messages({
   sending,
   messagesRef,
   onSuggestion,
+  onFollowUp,
   renderAssistantActions,
 }: Props) {
   const L = useL();
@@ -132,8 +132,9 @@ export const ChatV2Messages = memo(function ChatV2Messages({
           <article className="chat-v2-message is-assistant is-pending">
             <ChatV2Progress
               busy
+              stage={pending?.stage}
               summary={pending?.summary}
-              waiting={!pending || pending.stage === 'waiting'}
+              tools={pending?.toolProgress}
             />
             {pending?.content && <ChatMarkdown content={pending.content} />}
           </article>
@@ -146,7 +147,7 @@ export const ChatV2Messages = memo(function ChatV2Messages({
                 <button
                   key={suggestion}
                   type="button"
-                  onClick={() => onSuggestion(suggestion)}
+                  onClick={() => onFollowUp(suggestion)}
                 >
                   {suggestion}
                   <span aria-hidden="true">↗</span>
@@ -155,9 +156,7 @@ export const ChatV2Messages = memo(function ChatV2Messages({
             </div>
           )}
         {thread.error && (
-          <div className="chat-v2-error" role="alert">
-            <p>{thread.error}</p>
-          </div>
+          <ChatErrorMessage className="chat-v2-error" error={thread.error} />
         )}
       </ScrollArea>
       <ChatV2QuickNav
@@ -200,10 +199,12 @@ const ChatV2Message = memo(function ChatV2Message({
   }
   return (
     <article className="chat-v2-message is-assistant">
-      <ChatV2Progress summary={message.summary} />
+      <ChatV2Progress summary={message.summary} tools={message.toolProgress} />
       <ChatAssistantBody
+        messageId={message.id}
         content={message.content}
         context={message.requestContext}
+        placeRecommendations={message.placeRecommendations}
         renderActions={renderAssistantActions}
       />
       <ChatWebImages images={message.webImages} />

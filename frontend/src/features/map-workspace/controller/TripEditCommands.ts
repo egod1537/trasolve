@@ -1,8 +1,4 @@
-import {
-  type PlaceStyle,
-  type TripPolylineMode,
-  type TripScheduleUpdate,
-} from '@trasolve/shared';
+import { type PlaceStyle, type TripPolylineMode } from '@trasolve/shared';
 import { type TripCommand } from '@/features/map-workspace/command/TripCommand';
 import {
   createToggleAllDayVisibilityCommand,
@@ -12,12 +8,8 @@ import {
 import {
   createAddDayCommand,
   createAddPlaceCommand,
-  createApplyOptimizedScheduleCommand,
   createMoveDayCommand,
   createMovePlaceCommand,
-  createRemoveDayCommand,
-  createRemovePlaceCommand,
-  createRemovePlacesCommand,
   createReorderDayPlacesCommand,
   createShuffleDayPlacesCommand,
   createRenameDayCommand,
@@ -56,10 +48,6 @@ export abstract class TripEditCommands {
     return this.dispatch(createAddDayCommand(title));
   }
 
-  public removeDay(dayId: string): Promise<boolean> {
-    return this.dispatch(createRemoveDayCommand(dayId));
-  }
-
   public renameDay(dayId: string, title: string): Promise<boolean> {
     const normalizedTitle = title.trim();
     if (!normalizedTitle) {
@@ -75,18 +63,6 @@ export abstract class TripEditCommands {
 
   public addPlace(dayId: string, input: PlaceInput): Promise<boolean> {
     return this.dispatch(createAddPlaceCommand(dayId, input));
-  }
-
-  public removePlace(placeId: string): Promise<boolean> {
-    return this.dispatch(createRemovePlaceCommand(placeId));
-  }
-
-  public removePlaces(placeIds: readonly string[]): Promise<boolean> {
-    const uniquePlaceIds = new Set(placeIds);
-    if (uniquePlaceIds.size === 0) {
-      return Promise.resolve(false);
-    }
-    return this.dispatch(createRemovePlacesCommand([...uniquePlaceIds]));
   }
 
   /** targetIndex is zero-based in the sidebar order. */
@@ -114,13 +90,6 @@ export abstract class TripEditCommands {
 
   public shuffleDayPlaces(dayId: string): Promise<boolean> {
     return this.dispatch(createShuffleDayPlacesCommand(dayId));
-  }
-
-  public applyOptimizedSchedule(
-    dayId: string,
-    schedule: TripScheduleUpdate,
-  ): Promise<boolean> {
-    return this.dispatch(createApplyOptimizedScheduleCommand(dayId, schedule));
   }
 
   public updatePlace(

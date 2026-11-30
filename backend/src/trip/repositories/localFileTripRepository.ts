@@ -10,6 +10,11 @@ import {
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { tripIdSchema, tripSchema, type Trip } from '@trasolve/shared';
 import {
+  deletionMarker,
+  isLocalTripDeletionMarker,
+  type TripFileRecord,
+} from '../localTripRecord.js';
+import {
   InvalidStoredTripError,
   TripAlreadyExistsError,
   TripRepositoryNotFoundError,
@@ -52,11 +57,13 @@ export class LocalFileTripRepository implements TripRepository {
     actorUserId: string,
     tripId: string,
   ): Promise<StoredTripHandle | null> {
-    const trip = await this.readTrip(this.path(actorUserId, tripId), {
+    const record = await this.readTripFile(this.path(actorUserId, tripId), {
       actorUserId,
       tripId,
     });
-    return trip ? this.toHandle(trip) : null;
+    return record && !isLocalTripDeletionMarker(record)
+      ? this.toHandle(record)
+      : null;
   }
 
   public async create(
@@ -66,10 +73,10 @@ export class LocalFileTripRepository implements TripRepository {
     const trip = this.parseOwnedTrip(actorUserId, input);
     const path = this.path(actorUserId, trip.id);
     await this.serialize(path, async () => {
-      if (await this.readTrip(path, { actorUserId, tripId: trip.id })) {
+      if (await this.readTripFile(path, { actorUserId, tripId: trip.id })) {
         throw new TripAlreadyExistsError();
       }
-      await this.writeTrip(actorUserId, path, trip);
+      await this.writeTripFile(actorUserId, path, trip);
     });
     return this.toHandle(trip);
   }
@@ -86,14 +93,14 @@ export class LocalFileTripRepository implements TripRepository {
     }
     const path = this.path(actorUserId, tripId);
     await this.serialize(path, async () => {
-      const existing = await this.readTrip(path, { actorUserId, tripId });
-      if (!existing) {
+      const existing = await this.readTripFile(path, { actorUserId, tripId });
+      if (!existing || isLocalTripDeletionMarker(existing)) {
         throw new TripRepositoryNotFoundError();
       }
       if (this.revisionOf(existing) !== expectedRevision) {
         throw new TripRevisionConflictError();
       }
-      await this.writeTrip(actorUserId, path, trip);
+      await this.writeTripFile(actorUserId, path, trip);
     });
     return this.toHandle(trip);
   }
@@ -105,16 +112,28 @@ export class LocalFileTripRepository implements TripRepository {
   ): Promise<string> {
     const path = this.path(actorUserId, tripId);
     await this.serialize(path, async () => {
-      const existing = await this.readTrip(path, { actorUserId, tripId });
-      if (!existing) {
+      const existing = await this.readTripFile(path, { actorUserId, tripId });
+      if (!existing || isLocalTripDeletionMarker(existing)) {
         throw new TripRepositoryNotFoundError();
       }
       if (this.revisionOf(existing) !== expectedRevision) {
         throw new TripRevisionConflictError();
       }
-      await unlink(path);
+      await this.writeTripFile(actorUserId, path, deletionMarker);
     });
     return expectedRevision;
+  }
+
+  public async deleteAll(actorUserId: string): Promise<void> {
+    const trips = await this.list(actorUserId);
+    await Promise.all(
+      trips.map(({ trip }) => {
+        const path = this.path(actorUserId, trip.id);
+        return this.serialize(path, () =>
+          this.writeTripFile(actorUserId, path, deletionMarker),
+        );
+      }),
+    );
   }
 
   private readonly rootDir: string;
@@ -139,12 +158,16 @@ export class LocalFileTripRepository implements TripRepository {
     return path;
   }
 
-  private async readTrip(
+  private async readTripFile(
     path: string,
     expected: { actorUserId: string; tripId: string },
-  ): Promise<Trip | null> {
+  ): Promise<TripFileRecord | null> {
     try {
-      const trip = tripSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+      const document: unknown = JSON.parse(await readFile(path, 'utf8'));
+      if (isLocalTripDeletionMarker(document)) {
+        return document;
+      }
+      const trip = tripSchema.parse(document);
       if (trip.userId !== expected.actorUserId || trip.id !== expected.tripId) {
         throw new InvalidStoredTripError('Stored Trip ownership is invalid.');
       }
@@ -179,17 +202,17 @@ export class LocalFileTripRepository implements TripRepository {
     }
   }
 
-  private async writeTrip(
+  private async writeTripFile(
     actorUserId: string,
     path: string,
-    trip: Trip,
+    record: TripFileRecord,
   ): Promise<void> {
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
       await mkdir(this.ownerDirectory(actorUserId), { recursive: true });
       const file = await open(temporary, 'wx', 0o600);
       try {
-        await file.writeFile(`${JSON.stringify(trip, null, 2)}\n`, 'utf8');
+        await file.writeFile(`${JSON.stringify(record, null, 2)}\n`, 'utf8');
         await file.sync();
       } finally {
         await file.close();

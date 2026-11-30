@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   paymentModeSchema,
+  paymentOrderStatusSchema,
   paymentProductSchema,
   tokenWalletSchema,
   type PaymentMode,
@@ -9,7 +10,7 @@ import {
 export const billingOrderSchema = z.object({
   id: z.string().uuid(),
   product: paymentProductSchema,
-  status: z.enum(['pending', 'paid', 'failed', 'cancelled', 'refunded']),
+  status: paymentOrderStatusSchema,
   customerKey: z.string(),
   createdAt: z.iso.datetime(),
   paymentKey: z.string().optional(),

@@ -80,8 +80,7 @@ export function getOpeningTimeline(
       : undefined;
 
   return {
-    startText: range.startText,
-    endText: range.endText,
+    ...range,
     state,
     progress,
   };

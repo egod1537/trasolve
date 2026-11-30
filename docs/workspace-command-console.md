@@ -46,9 +46,12 @@ search or route results, AI replies and expandable structured data. Route result
 buttons retain their originating batch (up to 10 recent batches). Public provider
 requests and AI use existing authenticated, metered clients; no SDK or backend is
 bypassed. UI handoffs close the console and open the existing destination dialog.
-Deleting a trip retains its existing confirmation. Edits are local controller
-operations and continue through existing autosave; `saved: false` is not a claim
-of server persistence. Trip switches first flush and confirm the current save.
+Deleting a trip retains its existing confirmation. Typed edits enter the
+controller's autosave path and initially report `saved: false`. Applying an AI
+itinerary edit waits for canonical persistence and reports `saved: true` after
+verification. If both the save response and its readback fail, Refresh reads
+the trip and updates the same command result. Trip switches first confirm the
+current save.
 
 ## Shared execution and AI
 
