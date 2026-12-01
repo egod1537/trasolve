@@ -45,13 +45,6 @@ export type VerifiedDestination = {
 
 type DestinationFit = 'confirmed' | 'review' | 'outside';
 
-const regionScripts = [
-  /\p{Script=Hangul}/u,
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u,
-  /\p{Script=Latin}/u,
-  /\p{Script=Cyrillic}/u,
-];
-
 export function destinationFit(
   place: PlaceDetails,
   destination: VerifiedDestination,
@@ -60,8 +53,8 @@ export function destinationFit(
     return 'outside';
   }
 
-  // A district's locality can differ from the city. Compare the provider's
-  // upper-level regions for conflicts and leave uncertain labels to the user.
+  // Labels can disagree even when they are in the same script. An
+  // administrative label helps confirm a match but cannot prove a conflict.
   const expectedRegion = destination.regionNames
     .map((name) => normalizeAdministrativeRegionLabel(name, 'region'))
     .filter(Boolean);
@@ -71,18 +64,6 @@ export function destinationFit(
     .map((name) => normalizeAdministrativeRegionLabel(name, 'region'))
     .filter(Boolean);
   const sameRegion = expectedRegion.some((name) => actualRegion.includes(name));
-  if (
-    expectedRegion.length &&
-    actualRegion.length &&
-    !sameRegion &&
-    regionScripts.some(
-      (script) =>
-        expectedRegion.some((name) => script.test(name)) &&
-        actualRegion.every((name) => script.test(name)),
-    )
-  ) {
-    return 'outside';
-  }
   const sameScope = place.regions?.some(
     ({ kind, names }) =>
       kind === destination.kind &&

@@ -96,11 +96,12 @@ export function resolveGroundedDestination(
   previous: string | undefined,
 ): RequestedDestination {
   const { city, country } = proposed;
-  const latestMentionsCity = mentionsEvidence(latest, city);
-  const legacy = readExplicitTripRequest(latest);
   // An understood current destination cannot be replaced by an old one.
-  const prior = referredUserRequest(latest, previous, 'destination');
-  const source = latestMentionsCity ? latest : !legacy ? prior : undefined;
+  const source = mentionsEvidence(latest, city)
+    ? latest
+    : !readExplicitTripRequest(latest)
+      ? referredUserRequest(latest, previous, 'destination')
+      : undefined;
   if (
     !source ||
     expresslyExcludes(latest, city) ||

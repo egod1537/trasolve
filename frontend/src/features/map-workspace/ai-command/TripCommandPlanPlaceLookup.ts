@@ -13,6 +13,7 @@ import {
 } from './TripCommandPlanDiagnostics';
 import {
   TripCommandPlanError,
+  canRetryTripPlanLookup,
   classifyTripPlanLookupError,
 } from './TripCommandPlanError';
 import {
@@ -27,7 +28,10 @@ import {
   matchesPlaceAddress,
   type VerifiedDestination,
 } from './TripCommandPlanPlaceMatch';
-import type { TripPlanPlaceRequests } from './TripCommandPlanPlaceRequests';
+import {
+  readPlaceCandidateDetails,
+  type TripPlanPlaceRequests,
+} from './TripCommandPlanPlaceRequests';
 
 type PlaceSearch = Extract<TripCommandPlanAddPlaceSource, { kind: 'search' }>;
 type Report = (event: TripPlanDiagnostic) => void;
@@ -36,6 +40,10 @@ type Candidate = {
   place: PlaceDetails;
   nameMatches: boolean;
   needsConfirmation: boolean;
+};
+type PlaceSearchResult = {
+  matches: Candidate[];
+  failure?: TripCommandPlanError;
 };
 
 export type TripPlanPlaceChoice = Readonly<
@@ -158,8 +166,8 @@ async function resolvePlaceSearch(
       report,
     );
   const searched = new Set([queryKey(source.query)]);
-  let matches = await find(source.query, 1);
-  if (!matches.length) {
+  let { matches, failure } = await find(source.query, 1);
+  if (!matches.length && !canRetryTripPlanLookup(failure)) {
     const label = destination?.requestedLabel ?? source.locality;
     const alternate =
       label &&
@@ -170,10 +178,13 @@ async function resolvePlaceSearch(
       );
     if (alternate) {
       searched.add(queryKey(alternate));
-      matches = await find(alternate, 2);
+      const result = await find(alternate, 2);
+      matches = result.matches;
+      failure = result.failure ?? failure;
     }
   }
-  const refined = !matches.length && !!choosePlace;
+  const refined =
+    !matches.length && !!choosePlace && !canRetryTripPlanLookup(failure);
   if (refined) {
     const reply = await choosePlace({
       kind: 'refine',
@@ -184,11 +195,14 @@ async function resolvePlaceSearch(
     signal?.throwIfAborted();
     const query = placeAutocompleteRequestSchema.shape.input.safeParse(reply);
     if (query.success && !searched.has(queryKey(query.data))) {
-      matches = await find(query.data, 3);
+      const result = await find(query.data, 3);
+      matches = result.matches;
+      failure = result.failure ?? failure;
     }
   }
   const automatic =
     !refined &&
+    !failure &&
     matches.length === 1 &&
     matches[0].nameMatches &&
     !matches[0].needsConfirmation;
@@ -199,7 +213,7 @@ async function resolvePlaceSearch(
     matchCount: matches.length,
   });
   if (!matches.length) {
-    throw missingPlace(stepId);
+    throw failure ?? missingPlace(stepId);
   }
   if (automatic) {
     return matches[0].place;
@@ -255,7 +269,7 @@ async function inspectPlaceSearch(
   locality: string | undefined,
   address: readonly string[],
   report: Report,
-): Promise<Candidate[]> {
+): Promise<PlaceSearchResult> {
   const { suggestions } = await requests.search(
     query,
     destination?.countryCode ?? source.countryCode,
@@ -276,14 +290,30 @@ async function inspectPlaceSearch(
   }
   const matches: Candidate[] = [];
   let regionMatchCount = 0;
+  let failure: TripCommandPlanError | undefined;
   for (const candidate of candidates) {
     signal?.throwIfAborted();
-    const place = await requests.details(
+    const result = await readPlaceCandidateDetails(
+      requests,
       candidate.placeId,
       destination?.languageCode,
     );
+    if ('error' in result) {
+      if (!canRetryTripPlanLookup(failure)) {
+        failure = result.error;
+      }
+      report({
+        stage: 'place',
+        outcome: 'pending',
+        reason: 'lookup_request_failed',
+      });
+      continue;
+    }
+    const { place } = result;
     if (place.id !== candidate.placeId || !hasPlaceLabel(place)) {
-      throw invalidPlaceIdentity(report);
+      const invalid = invalidPlaceIdentity(report);
+      failure ??= invalid;
+      continue;
     }
     const fit = destination ? destinationFit(place, destination) : 'confirmed';
     if (
@@ -319,7 +349,7 @@ async function inspectPlaceSearch(
     addressMatchCount: matches.length,
     nameMatchCount: matches.filter(({ nameMatches }) => nameMatches).length,
   });
-  return matches;
+  return { matches, failure };
 }
 
 function hasPlaceLabel(place: PlaceDetails): boolean {

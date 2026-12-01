@@ -67,6 +67,10 @@ export function useTripPlanPreparation(
     () => (currentRequestId ? createTripPlanPlaceRequestScope() : undefined),
     [currentRequestId],
   );
+  const selections = useMemo(
+    () => new Map<string, string>(),
+    [currentRequestId],
+  );
   const key = useMemo(
     () => ({ plan, tripId, editableState, request, requestRejection, attempt }),
     [plan, tripId, editableState, request, requestRejection, attempt],
@@ -93,9 +97,22 @@ export function useTripPlanPreparation(
       !signal.aborted &&
       !!request.requestId &&
       placeRequestIsCurrent(request.requestId);
-    const choosePlace = (offer: TripPlanPlaceChoice) =>
-      new Promise<string>((resolve, reject) => {
-        signal.throwIfAborted();
+    const choosePlace = (offer: TripPlanPlaceChoice) => {
+      signal.throwIfAborted();
+      const selectionKey = JSON.stringify([
+        offer.kind ?? 'place',
+        offer.stepId,
+        offer.kind === 'refine' ? offer.query : offer.name,
+      ]);
+      const isValid = (value: string) =>
+        offer.kind === 'refine'
+          ? placeAutocompleteRequestSchema.shape.input.safeParse(value).success
+          : offer.candidates.some((candidate) => candidate.id === value);
+      const previous = selections.get(selectionKey);
+      if (current() && previous !== undefined && isValid(previous)) {
+        return Promise.resolve(previous);
+      }
+      return new Promise<string>((resolve, reject) => {
         const onAbort = () => reject(signal.reason);
         signal.addEventListener('abort', onAbort, { once: true });
         let settled = false;
@@ -104,17 +121,11 @@ export function useTripPlanPreparation(
           choice: {
             ...offer,
             select(id) {
-              if (
-                settled ||
-                !current() ||
-                (offer.kind === 'refine'
-                  ? !placeAutocompleteRequestSchema.shape.input.safeParse(id)
-                      .success
-                  : !offer.candidates.some((candidate) => candidate.id === id))
-              ) {
+              if (settled || !current() || !isValid(id)) {
                 return;
               }
               settled = true;
+              selections.set(selectionKey, id);
               signal.removeEventListener('abort', onAbort);
               setState((latest) => (latest?.key === key ? undefined : latest));
               resolve(id);
@@ -122,6 +133,7 @@ export function useTripPlanPreparation(
           },
         });
       });
+    };
     // A superseded render must release its action before it can start a lookup.
     const start = window.requestAnimationFrame(() => {
       void prepareTripCommandPlan(plan, snapshot, {
@@ -158,7 +170,15 @@ export function useTripPlanPreparation(
       window.cancelAnimationFrame(start);
       abort.abort();
     };
-  }, [key, placeRequestIsCurrent, plan, request, requestRejection, scope]);
+  }, [
+    key,
+    placeRequestIsCurrent,
+    plan,
+    request,
+    requestRejection,
+    scope,
+    selections,
+  ]);
 
   if (requestRejection) {
     return {

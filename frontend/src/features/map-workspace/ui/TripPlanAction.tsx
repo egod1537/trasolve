@@ -3,6 +3,7 @@ import { NL, useL } from '@/shared/i18n';
 import { Button } from '@/shared/ui/Button';
 import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
 import { executePreparedTripCommandPlan } from '../ai-command/TripCommandPlanExecutor';
+import { canRetryTripPlanLookup } from '../ai-command/TripCommandPlanError';
 import type { TripCommandPlanParseResult } from '../ai-command/TripCommandPlanParser';
 import {
   createTripPlanRecoveryReceipt,
@@ -201,6 +202,21 @@ export function TripPlanAction({
       {preparation?.error?.code === 'place_lookup_limit' && (
         <code>{NL('PLACE_LOOKUP_LIMIT')}</code>
       )}
+      {preparation?.error?.code === 'lookup_rate_limited' && (
+        <code>{NL('PLACES_RATE_LIMITED')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_timeout' && (
+        <code>{NL('PLACES_TIMEOUT')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_network_error' && (
+        <code>{NL('PLACES_NETWORK_ERROR')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_provider_denied' && (
+        <code>{NL('PLACES_PROVIDER_DENIED')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_invalid_response' && (
+        <code>{NL('PLACES_INVALID_RESPONSE')}</code>
+      )}
       {preparation?.error?.code === 'stale_plan' && (
         <code>{NL('STALE_PLAN')}</code>
       )}
@@ -227,7 +243,7 @@ export function TripPlanAction({
         </div>
       )}
       <div className="trip-plan-actions">
-        {!unconfirmed && preparation?.error?.code === 'lookup_unavailable' && (
+        {!unconfirmed && canRetryTripPlanLookup(preparation?.error) && (
           <Button
             disabled={busy || status !== 'ready'}
             onClick={() => {
