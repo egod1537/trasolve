@@ -11,7 +11,10 @@ import {
   prepareTripCommandPlan,
   type PreparedTripCommandPlan,
 } from '../ai-command/TripCommandPlanExecutor';
-import type { TripPlanPlaceChoice } from '../ai-command/TripCommandPlanPlaceLookup';
+import type {
+  TripPlanPlaceAnswer,
+  TripPlanPlaceChoice,
+} from '../ai-command/TripCommandPlanPlaceLookup';
 import type { RequestedDestination } from '../ai-command/TripCommandPlanRequestedDestination';
 import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
 import { normalizeTripCommandPlanError } from '../ai-command/TripCommandPlanError';
@@ -29,7 +32,9 @@ type RequestContext = {
   selectedPlaceIds: readonly string[];
 };
 
-type Choice = TripPlanPlaceChoice & { select: (id: string) => void };
+type Choice = TripPlanPlaceChoice & {
+  select: (answer: TripPlanPlaceAnswer) => void;
+};
 type Preparation = {
   key: object;
   prepared?: PreparedTripCommandPlan;
@@ -68,7 +73,7 @@ export function useTripPlanPreparation(
     [currentRequestId],
   );
   const selections = useMemo(
-    () => new Map<string, string>(),
+    () => new Map<string, TripPlanPlaceAnswer>(),
     [currentRequestId],
   );
   const key = useMemo(
@@ -103,16 +108,24 @@ export function useTripPlanPreparation(
         offer.kind ?? 'place',
         offer.stepId,
         offer.kind === 'refine' ? offer.query : offer.name,
+        offer.kind === 'refine' ? undefined : offer.refineQuery,
       ]);
-      const isValid = (value: string) =>
-        offer.kind === 'refine'
-          ? placeAutocompleteRequestSchema.shape.input.safeParse(value).success
-          : offer.candidates.some((candidate) => candidate.id === value);
+      const isValid = (value: TripPlanPlaceAnswer) => {
+        if (offer.kind === 'refine') {
+          return placeAutocompleteRequestSchema.shape.input.safeParse(value)
+            .success;
+        }
+        return typeof value === 'string'
+          ? offer.candidates.some((candidate) => candidate.id === value)
+          : offer.refineQuery !== undefined &&
+              placeAutocompleteRequestSchema.shape.input.safeParse(value.query)
+                .success;
+      };
       const previous = selections.get(selectionKey);
       if (current() && previous !== undefined && isValid(previous)) {
         return Promise.resolve(previous);
       }
-      return new Promise<string>((resolve, reject) => {
+      return new Promise<TripPlanPlaceAnswer>((resolve, reject) => {
         const onAbort = () => reject(signal.reason);
         signal.addEventListener('abort', onAbort, { once: true });
         let settled = false;
@@ -120,15 +133,15 @@ export function useTripPlanPreparation(
           key,
           choice: {
             ...offer,
-            select(id) {
-              if (settled || !current() || !isValid(id)) {
+            select(answer) {
+              if (settled || !current() || !isValid(answer)) {
                 return;
               }
               settled = true;
-              selections.set(selectionKey, id);
+              selections.set(selectionKey, answer);
               signal.removeEventListener('abort', onAbort);
               setState((latest) => (latest?.key === key ? undefined : latest));
-              resolve(id);
+              resolve(answer);
             },
           },
         });

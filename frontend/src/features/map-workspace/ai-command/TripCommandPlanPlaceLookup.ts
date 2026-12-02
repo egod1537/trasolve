@@ -55,9 +55,12 @@ export type TripPlanPlaceChoice = Readonly<
     | {
         kind?: 'destination';
         candidates: readonly Pick<PlaceDetails, 'id' | 'name' | 'address'>[];
+        refineQuery?: string;
       }
   )
 >;
+
+export type TripPlanPlaceAnswer = string | Readonly<{ query: string }>;
 
 export type TripPlanPlaceResolution = {
   requests: TripPlanPlaceRequests;
@@ -65,7 +68,7 @@ export type TripPlanPlaceResolution = {
   destination?: VerifiedDestination;
   userRequest?: string;
   previousUserRequest?: string;
-  choosePlace?: (choice: TripPlanPlaceChoice) => Promise<string>;
+  choosePlace?: (choice: TripPlanPlaceChoice) => Promise<TripPlanPlaceAnswer>;
   onDiagnostic?: TripPlanDiagnosticSink;
 };
 
@@ -224,6 +227,15 @@ async function resolvePlaceSearch(
     stepId,
     resolution,
     report,
+    !refined &&
+      !canRetryTripPlanLookup(failure) &&
+      !matches.some((match) => match.nameMatches)
+      ? {
+          query: source.query,
+          search: (query) =>
+            !searched.has(queryKey(query)) ? find(query, 3) : undefined,
+        }
+      : undefined,
   );
 }
 
@@ -231,16 +243,38 @@ async function chooseVerifiedPlace(
   places: readonly PlaceDetails[],
   name: string,
   stepId: TripCommandPlanStepId,
-  { choosePlace, signal }: TripPlanPlaceResolution,
+  resolution: TripPlanPlaceResolution,
   report: Report,
+  refine?: {
+    query: string;
+    search: (query: string) => Promise<PlaceSearchResult> | undefined;
+  },
 ): Promise<PlaceDetails> {
-  const id = await choosePlace?.({
+  const answer = await resolution.choosePlace?.({
     stepId,
     name,
     candidates: places.map(({ id, name, address }) => ({ id, name, address })),
+    ...(refine && { refineQuery: refine.query }),
   });
-  signal?.throwIfAborted();
-  const selected = places.find((place) => place.id === id);
+  resolution.signal?.throwIfAborted();
+  if (refine && typeof answer === 'object') {
+    const input = placeAutocompleteRequestSchema.shape.input.safeParse(
+      answer.query,
+    );
+    const result = input.success ? await refine.search(input.data) : undefined;
+    resolution.signal?.throwIfAborted();
+    if (!result?.matches.length) {
+      throw result?.failure ?? missingPlace(stepId);
+    }
+    return chooseVerifiedPlace(
+      result.matches.map(({ place }) => place),
+      name,
+      stepId,
+      resolution,
+      report,
+    );
+  }
+  const selected = places.find((place) => place.id === answer);
   if (!selected) {
     throw new TripCommandPlanError(
       'ambiguous_target',

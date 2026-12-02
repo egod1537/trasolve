@@ -97,13 +97,18 @@ export async function resolvePlanDestination(
       requests,
       onDiagnostic,
       choosePlace &&
-        ((candidates) =>
-          choosePlace({
+        (async (candidates) => {
+          const answer = await choosePlace({
             kind: 'destination',
             stepId: firstPlace.stepId,
             name: explicit.destination,
             candidates,
-          })),
+          });
+          if (typeof answer !== 'string') {
+            throw destinationError('destination_ambiguous');
+          }
+          return answer;
+        }),
     );
   } catch (cause) {
     if (!(cause instanceof TripCommandPlanError)) {
