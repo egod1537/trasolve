@@ -1,6 +1,6 @@
 import { withMobileLayout } from '@/shared/config/mobileLayout';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AuthUser, GoogleOAuthResult } from '@trasolve/shared';
+import type { AuthUser, DemoStatus, GoogleOAuthResult } from '@trasolve/shared';
 import { consumeGoogleOAuthResult } from '@/features/auth/api/googleOAuth';
 import {
   fetchCurrentUser,
@@ -16,7 +16,7 @@ import {
 import { L } from '@/shared/i18n';
 import { AUTH_SESSION_EVENT } from '@/shared/api/authEvents';
 import { enterDemo, fetchDemoStatus } from '../api/demo';
-import type { DemoStatus } from '@trasolve/shared';
+import { isDemoModeRequested } from './demoRequest';
 
 export type CurrentUserState =
   | { status: 'loading' }
@@ -64,7 +64,9 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
   const [state, setState] = useState<CurrentUserState>({ status: 'loading' });
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null);
+  const [demoEntryPending, setDemoEntryPending] = useState(false);
   const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const demoEntryInFlight = useRef(false);
   const refreshRevision = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -74,6 +76,11 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
       const user = await fetchCurrentUser();
       const demo = user ? undefined : await demoRequest;
       if (revision !== refreshRevision.current) {
+        return;
+      }
+      if (reportSessionFailure && !user && !demo && isDemoModeRequested()) {
+        setState({ status: 'loading' });
+        setSessionUnavailable(true);
         return;
       }
       if (user && !readLastLoginProvider()) {
@@ -213,7 +220,12 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
       returnTo = window.location.pathname,
       options: { requested: boolean; reset?: boolean },
     ) => {
+      if (demoEntryInFlight.current) {
+        return;
+      }
       returnTo = withMobileLayout(returnTo);
+      demoEntryInFlight.current = true;
+      setDemoEntryPending(true);
       setAuthNotice(null);
       try {
         const result = await enterDemo(
@@ -230,6 +242,9 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
         setAuthNotice(
           L('auth:useCurrentUser.text.failedLoadLoginResultsTryAgain'),
         );
+      } finally {
+        demoEntryInFlight.current = false;
+        setDemoEntryPending(false);
       }
     },
     [],
@@ -244,6 +259,7 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
     () => ({
       state,
       demoStatus,
+      demoEntryPending,
       login,
       loginAsGuest,
       loginAsDemo,
@@ -256,6 +272,7 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
     [
       state,
       demoStatus,
+      demoEntryPending,
       login,
       loginAsGuest,
       loginAsDemo,

@@ -8,6 +8,7 @@ const places: readonly DemoPlace[] = [
     placeId: 'ChIJlU6-zWiifDURBCDQ_VkAI7s',
     name: '서울역',
     location: { lat: 37.5540455, lng: 126.9708338 },
+    time: '09:00',
     visitDurationMinutes: 30,
     orderLocked: true,
   },

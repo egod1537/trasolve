@@ -1,4 +1,4 @@
-import { DemoBadge, useCurrentUser, useDemoMapEntry } from '@/features/auth';
+import { useCurrentUser, useDemoMapEntry } from '@/features/auth';
 import { TutorialProvider } from '@/features/onboarding';
 import { useL } from '@/shared/i18n';
 import { Button } from '@/shared/ui/Button';
@@ -22,16 +22,23 @@ export function MapWorkspaceFeature({
     sessionUnavailable,
     retrySession,
   } = useCurrentUser({ reportSessionFailure: true });
-  useDemoMapEntry(state.status === 'signed-out', demoStatus, loginAsDemo);
+  const retryDemoEntry = useDemoMapEntry(
+    state.status === 'signed-out',
+    demoStatus,
+    loginAsDemo,
+  );
 
   if (state.status !== 'signed-in') {
-    if (sessionUnavailable) {
+    const entryNotice = sessionUnavailable
+      ? L('map:mapCanvas.renderMapStatus.title.canTLoadMap')
+      : retryDemoEntry && authNotice;
+    if (entryNotice) {
       return (
         <div>
-          <p role="alert">
-            {L('map:mapCanvas.renderMapStatus.title.canTLoadMap')}
-          </p>
-          <Button onClick={retrySession}>{L('common:action.retry')}</Button>
+          <p role="alert">{entryNotice}</p>
+          <Button onClick={sessionUnavailable ? retrySession : retryDemoEntry}>
+            {L('common:action.retry')}
+          </Button>
         </div>
       );
     }
@@ -46,7 +53,6 @@ export function MapWorkspaceFeature({
       debug={debugMode || import.meta.env.DEV}
       demo={state.user.demo === true}
     >
-      {state.user.demo === true && <DemoBadge />}
       <WorkspaceCommandProvider>
         <GuidedWorkspace
           L={L}

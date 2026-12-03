@@ -362,7 +362,9 @@
   white-space: nowrap;
 }
 .trip-map-picker-example-badge {
+  align-self: flex-start;
   flex: none;
+  margin-top: 4px;
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);

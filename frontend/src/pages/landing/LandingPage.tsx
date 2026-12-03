@@ -54,6 +54,7 @@ export function LandingPage() {
   const {
     state,
     demoStatus,
+    demoEntryPending,
     login,
     loginAsGuest,
     loginAsDemo,
@@ -66,6 +67,7 @@ export function LandingPage() {
     demoRequested && demoStatus?.available === true,
   );
   const [demoChoiceOpen, setDemoChoiceOpen] = useState(false);
+  const authLoading = state.status === 'loading' || demoEntryPending;
   useScreenView(ANALYTICS_SCREENS.landing);
 
   const trackLandingButton = (target: AnalyticsTarget): void => {
@@ -77,7 +79,7 @@ export function LandingPage() {
   };
 
   const enterService = (): void => {
-    if (state.status === 'loading') {
+    if (authLoading) {
       return;
     }
     const mapPath = withMobileLayout(
@@ -166,9 +168,9 @@ export function LandingPage() {
               : L('common:landing.navigation.signIn')
             : L('common:header.text.goServices')
         }
-        authLoading={state.status === 'loading'}
+        authLoading={authLoading}
         heroPrimaryLabel={
-          state.status === 'loading'
+          authLoading
             ? L('auth:mapUserControls.tooltip.preparing')
             : state.status === 'signed-out' &&
                 !debugGuestMode &&

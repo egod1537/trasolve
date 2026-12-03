@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
-import { mobileLayout } from './build/mobileLayout';
-import { localizationPreload } from './build/localizationPreload';
+import { mobileLayout } from './build/mobileLayout.ts';
+import { localizationPreload } from './build/localizationPreload.ts';
 
 const frontendDir = fileURLToPath(new URL('.', import.meta.url));
 const defaultRepositoryUrl = 'https://github.com/egod1537/trasolve';

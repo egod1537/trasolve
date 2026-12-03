@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import type { DemoStatus } from '@trasolve/shared';
+import { withMobileLayout } from '@/shared/config/mobileLayout';
 import { isDebugGuestMode } from './debugGuestMode';
 import { isDemoModeRequested, withDemoRequest } from './demoRequest';
 
@@ -10,24 +11,28 @@ export function useDemoMapEntry(
     returnTo: string,
     options: { requested: boolean; reset?: boolean },
   ) => Promise<void>,
-): void {
+) {
   const requested = isDemoModeRequested();
+  const available = requested && status?.available === true;
+  const enter = useCallback(() => {
+    void login(window.location.pathname + window.location.search, {
+      requested,
+    });
+  }, [login, requested]);
+
   useEffect(() => {
     if (!signedOut) {
       return;
     }
-    if (requested && status?.available === true) {
-      void login(window.location.pathname + window.location.search, {
-        requested,
-      });
+    if (available) {
+      enter();
       return;
     }
-    window.location.replace(
-      isDebugGuestMode(window.location.search)
-        ? '/?debug=1'
-        : requested
-          ? withDemoRequest('/')
-          : '/',
-    );
-  }, [login, requested, signedOut, status]);
+    const landingPath = isDebugGuestMode(window.location.search)
+      ? '/?debug=1'
+      : '/';
+    window.location.replace(withMobileLayout(withDemoRequest(landingPath)));
+  }, [available, enter, signedOut]);
+
+  return signedOut && available ? enter : undefined;
 }

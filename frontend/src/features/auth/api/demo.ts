@@ -7,6 +7,7 @@ import {
 import { notifyAuthSessionChanged } from '@/shared/api/authEvents';
 
 const DEMO_STATUS_TIMEOUT_MS = 5000;
+const DEMO_ENTRY_TIMEOUT_MS = 15000;
 
 export async function fetchDemoStatus(): Promise<DemoStatus> {
   const response = await fetch(API_ROUTES.authDemo, {
@@ -29,6 +30,7 @@ export async function enterDemo(
     method: 'POST',
     cache: 'no-store',
     credentials: 'same-origin',
+    signal: AbortSignal.timeout(DEMO_ENTRY_TIMEOUT_MS),
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',

@@ -78,12 +78,18 @@
 
 .bottom-map-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   justify-content: center;
   width: min(554px, 100%);
   max-width: 100%;
   min-width: 0;
   gap: 10px;
+}
+
+.bottom-map-controls > .bottom-context-panel:not(:only-child) {
+  flex-basis: min(180px, 100%);
+  max-width: 360px;
 }
 
 .trip-map-picker-item-actions .trip-map-picker-item-delete {

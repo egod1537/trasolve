@@ -26,6 +26,7 @@
   align-items: stretch;
   height: var(--map-floating-bar-height);
   min-height: var(--map-floating-bar-height);
+  max-width: 100%;
   flex: none;
   gap: 0;
   padding: 0;
@@ -34,7 +35,9 @@
   background: var(--color-map-overlay-surface);
   box-shadow: var(--shadow-map-overlay);
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
   pointer-events: auto;
   backdrop-filter: var(--map-overlay-filter);
 }

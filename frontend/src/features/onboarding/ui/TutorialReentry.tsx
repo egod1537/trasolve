@@ -31,7 +31,9 @@ export function TutorialReentry() {
           disabled={tutorial.loading}
           onClick={tutorial.restart}
         >
-          {L('common:tutorial.action.restart')}
+          {tutorial.progress.status === 'not-started'
+            ? L('common:hero.text.gettingStarted')
+            : L('common:tutorial.action.restart')}
         </Button>
         {surveyFormUrl && (
           <Button onClick={() => setSurveyOpen(true)}>

@@ -64,6 +64,7 @@ export function TutorialProvider({
       progressRef.current = next;
       setProgress(next);
       if (
+        (demo && !preview.current && next.status === 'not-started') ||
         next.status === 'completed' ||
         next.status === 'skipped' ||
         next.status === 'paused'
@@ -74,7 +75,7 @@ export function TutorialProvider({
       setActive(true);
       activeRef.current = true;
     },
-    [enabled],
+    [demo, enabled],
   );
   const store = useTutorialProgress(userId, (initial) => begin(initial, mode));
   const { save } = store;
