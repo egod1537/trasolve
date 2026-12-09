@@ -18,6 +18,8 @@ branch="$1"
 requested_commit="${2:-}"
 LOG_BRANCH="$branch"
 validate_branch "$branch"
+branch_is_deployable "$branch" \
+  || die "branch is not deployable: $branch (allowed: ${DEPLOYABLE_BRANCHES[*]})"
 
 slug="$(slug_for_branch "$branch")"
 hostname="$(hostname_for_slug "$branch" "$slug")"

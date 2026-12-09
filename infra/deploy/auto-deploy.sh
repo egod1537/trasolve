@@ -42,12 +42,13 @@ run_once() {
   trap 'rm -f "$heads_file"; release_lock' EXIT
 
   log "event=poll state=started"
-  git ls-remote --heads origin >"$heads_file"
+  git ls-remote --heads origin "${DEPLOYABLE_BRANCHES[@]/#/refs/heads/}" >"$heads_file"
   now="$(date +%s)"
   while IFS=$'\t' read -r sha ref; do
     [[ "$ref" == refs/heads/* ]] || continue
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
     branch="${ref#refs/heads/}"
+    branch_is_deployable "$branch" || continue
     if branch_is_excluded "$branch"; then
       continue
     fi
@@ -128,6 +129,7 @@ show_status() {
     return 1
   fi
   printf 'JJS auto-deploy: installed (every minute)\n'
+  printf 'Deployable branches: %s\n' "${DEPLOYABLE_BRANCHES[*]}"
   printf 'Automatic main deployment: %s\n' "$AUTO_DEPLOY_MAIN"
   printf 'GitHub reporting token: '
   if github_token_available; then printf 'configured\n'; else printf 'not configured\n'; fi

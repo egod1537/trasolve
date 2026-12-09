@@ -378,7 +378,7 @@ Google 원본 응답은 서버에서 검증·변환하며, Google 오류 본문�
 `/map`의 일정 검색은 기존의 비활성 placeholder이며 이번 이전의 대상이 아닙니다.
 
 ```text
-developer: git push origin <branch>
+developer: git push origin <main-or-demo>
                  |
                  v
 GitHub <-- deployment/status reporting -- Mac mini polling watcher
@@ -399,15 +399,10 @@ container는 external Docker network `jjs-edge`에서 이름으로 통신합니�
 
 ## URL 및 이름 규칙
 
-| Branch      | Compose project | URL                                   | GitHub environment |
-| ----------- | --------------- | ------------------------------------- | ------------------ |
-| `main`      | `jjs-main`      | `https://jjs.mangagaki.net`           | `production`       |
-| `w1`        | `jjs-w1`        | `https://w1-jjs.mangagaki.net`        | `w1`               |
-| `feat-auth` | `jjs-feat-auth` | `https://feat-auth-jjs.mangagaki.net` | `feat-auth`        |
-
-이미 DNS/Docker-safe인 소문자 branch는 그대로 사용합니다. `/`, 대문자, 비 ASCII 문자,
-길이 초과 또는 `main` 충돌이 있으면 정규화한 뒤 branch SHA-256의 앞 8자를 붙입니다.
-따라서 서로 다른 branch가 같은 container/hostname을 공유하지 않습니다.
+| Branch | Compose project | URL                             | GitHub environment |
+| ------ | --------------- | ------------------------------- | ------------------ |
+| `main` | `jjs-main`      | `https://jjs.mangagaki.net`      | `production`       |
+| `demo` | `jjs-demo`      | `https://demo-jjs.mangagaki.net` | `demo`             |
 
 ## Mac mini 최초 준비
 
@@ -500,10 +495,12 @@ route가 없어 cloudflared origin 요청이 실패할 수 있으며 첫 배포�
 ## 수동 배포와 제거
 
 ```sh
-./infra/deploy/deploy.sh w1
-./infra/deploy/deploy.sh w1 0123456789abcdef0123456789abcdef01234567
+./infra/deploy/deploy.sh main
+./infra/deploy/deploy.sh demo 0123456789abcdef0123456789abcdef01234567
 ./infra/deploy/undeploy.sh w1
 ```
+
+수동 배포는 `main`과 `demo`만 허용합니다. 기존 브랜치 배포는 `undeploy.sh`로 제거할 수 있습니다.
 
 SHA를 생략하면 현재 `origin/<branch>` head를 resolve합니다. SHA를 주면 반드시 40자 full
 SHA이고 현재 remote branch head와 일치해야 합니다. deploy script는 remote ref를 fetch한
@@ -540,13 +537,12 @@ route 검증이 실패하면 기존 state의 image로 best-effort rollback하고
 ./infra/deploy/auto-deploy.sh --uninstall
 ```
 
-설치 명령은 기존 crontab을 보존하면서 태그가 붙은 항목 하나를 추가합니다. 매분
-`git ls-remote --heads origin` 결과와 성공 배포 SHA를 비교하고 달라진 branch만
-`deploy.sh <branch> <full-sha>`로 실행합니다. `JJS_AUTO_DEPLOY_MAIN=false`이면 production은
-건너뜁니다. 실패한 같은 SHA는 기본 300초 후 재시도합니다. `mkdir` 기반 watcher lock과
-branch별 lock으로 cron 중복 실행 및 같은 branch 동시 배포를 막습니다. 배포 인프라가 없는
-legacy branch는 `JJS_AUTO_DEPLOY_EXCLUDED_BRANCHES=legacy,w0`처럼 정확한 branch 이름을
-쉼표로 구분해 제외할 수 있습니다.
+설치 명령은 기존 crontab을 보존하면서 태그가 붙은 항목 하나를 추가합니다. watcher는 매분
+`origin`의 `main`과 `demo`를 확인하고 head가 변경됐거나 컨테이너 복구가 필요한 경우
+`deploy.sh <branch> <full-sha>`를 실행합니다. `JJS_AUTO_DEPLOY_MAIN=false`이면 production을
+건너뜁니다. `JJS_AUTO_DEPLOY_EXCLUDED_BRANCHES`에 이름을 넣으면 허용된 브랜치도 자동 배포에서
+제외할 수 있습니다. 실패한 같은 SHA는 기본 300초 후 재시도합니다. `mkdir` 기반 watcher lock과
+branch별 lock으로 cron 중복 실행 및 같은 branch 동시 배포를 막습니다.
 
 초기 구현은 삭제된 remote branch를 자동 제거하지 않습니다. 24시간 grace 정책을 자동화하기
 전까지는 다음 명령으로 명시적으로 제거합니다.

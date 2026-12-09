@@ -24,6 +24,7 @@ LOGS_DIR="$STATE_ROOT/logs"
 DOMAIN="${JJS_DOMAIN:-mangagaki.net}"
 SERVICE_NAME="${JJS_SERVICE_NAME:-jjs}"
 MAIN_BRANCH="${JJS_MAIN_BRANCH:-main}"
+DEPLOYABLE_BRANCHES=(main demo)
 MAIN_HOSTNAME="${JJS_MAIN_HOSTNAME:-$SERVICE_NAME.$DOMAIN}"
 MAIN_ALIASES="${JJS_MAIN_ALIASES-trasolve.$DOMAIN}"
 GITHUB_REPOSITORY="${JJS_GITHUB_REPOSITORY:-egod1537/trasolve}"
@@ -118,6 +119,16 @@ validate_branch() {
   [[ -n "$branch" ]] || die "branch is required"
   git check-ref-format --branch "$branch" >/dev/null 2>&1 \
     || die "invalid git branch name: $branch"
+}
+
+branch_is_deployable() {
+  local allowed_branch
+  for allowed_branch in "${DEPLOYABLE_BRANCHES[@]}"; do
+    if [[ "$1" == "$allowed_branch" ]]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 slug_for_branch() {
