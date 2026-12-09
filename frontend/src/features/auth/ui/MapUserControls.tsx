@@ -13,9 +13,11 @@ import { useCurrentUser } from '@/features/auth/model/useCurrentUser';
 import { AccountSettingsModal } from '@/features/auth/ui/AccountSettingsModal';
 import { TokenBalanceControl, useBilling } from '@/features/billing';
 import { PreferencesModal } from '@/features/preferences';
+import { withMobileLayout } from '@/shared/config/mobileLayout';
 import { useL } from '@/shared/i18n';
 import { hasOpenDialog, isWithinTopDialog } from '@/shared/ui/Dialog';
 import { trackEvent } from '@/shared/analytics';
+import { withDemoRequest } from '../model/demoRequest';
 import { ProfileAvatar } from './ProfileAvatar';
 
 function Icon({ children }: { children: ReactNode }) {
@@ -96,6 +98,7 @@ export function MapUserControls({
   const billing = useBilling();
   const L = useL();
   const { state, login, logout, authNotice } = useCurrentUser();
+  const homePath = withMobileLayout(withDemoRequest('/'));
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -168,7 +171,7 @@ export function MapUserControls({
         failure = 'logout';
         await logout();
       }
-      window.location.assign('/');
+      window.location.assign(homePath);
       closeProfileMenu();
       setAccountSettingsOpen(false);
       setPreferencesOpen(false);
@@ -291,7 +294,7 @@ export function MapUserControls({
             <a
               className="map-user-menu-item"
               role="menuitem"
-              href="/"
+              href={homePath}
               onClick={goHome}
             >
               <HomeIcon />
@@ -345,20 +348,22 @@ export function MapUserControls({
                     {L('auth:accountSettingsModal.title.accountSettings')}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="map-user-menu-item is-danger"
-                  role="menuitem"
-                  disabled={loggingOut}
-                  onClick={() => void leaveWorkspace('logout')}
-                >
-                  <LogoutIcon />
-                  <span>
-                    {loggingOut
-                      ? L('auth:accountSettingsModal.action.loggingOut')
-                      : L('common:action.signOut')}
-                  </span>
-                </button>
+                {!state.user.demo && (
+                  <button
+                    type="button"
+                    className="map-user-menu-item is-danger"
+                    role="menuitem"
+                    disabled={loggingOut}
+                    onClick={() => void leaveWorkspace('logout')}
+                  >
+                    <LogoutIcon />
+                    <span>
+                      {loggingOut
+                        ? L('auth:accountSettingsModal.action.loggingOut')
+                        : L('common:action.signOut')}
+                    </span>
+                  </button>
+                )}
               </>
             ) : (
               <button

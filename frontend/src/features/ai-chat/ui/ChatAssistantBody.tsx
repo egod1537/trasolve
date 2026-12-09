@@ -1,11 +1,17 @@
 import type { ReactNode } from 'react';
-import type { ChatResponse } from '@trasolve/shared';
+import {
+  readChatAssistantDocument,
+  type ChatAssistantDocument,
+  type ChatResponse,
+} from '@trasolve/shared';
+import { useL } from '@/shared/i18n';
 import { ChatMarkdown } from './ChatMarkdown';
 
 export type RenderChatAssistantActions = (
   content: string,
   context: string | undefined,
   messageId: string,
+  document: Exclude<ChatAssistantDocument, { kind: 'text' }>,
 ) => ReactNode;
 
 export function ChatAssistantBody({
@@ -21,9 +27,14 @@ export function ChatAssistantBody({
   placeRecommendations?: ChatResponse['placeRecommendations'];
   renderActions?: RenderChatAssistantActions;
 }) {
-  const actions = renderActions?.(content, context, messageId);
-  if (actions != null) {
-    return actions;
+  const L = useL();
+  const document = readChatAssistantDocument(content, !!renderActions);
+  if (document.kind !== 'text') {
+    return (
+      renderActions?.(content, context, messageId, document) ?? (
+        <p>{L('common:featureSection.features.title.travelItinerary')}</p>
+      )
+    );
   }
   return (
     <>

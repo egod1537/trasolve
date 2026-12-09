@@ -1,5 +1,5 @@
 import { withMobileLayout } from '@/shared/config/mobileLayout';
-import { Component, useId, useRef, useState } from 'react';
+import { Component } from 'react';
 import {
   ANALYTICS_SCREENS,
   ANALYTICS_TARGETS,
@@ -20,10 +20,6 @@ import {
 import { NL, useL, type Localize } from '@/shared/i18n';
 import { trackEvent, useScreenView } from '@/shared/analytics';
 import { LegalLinks } from '@/shared/ui/LegalLinks';
-import { Button } from '@/shared/ui/Button';
-import { Dialog } from '@/shared/ui/Dialog';
-import { IconButton } from '@/shared/ui/IconButton';
-import { CloseIcon, FolderOpenIcon, RefreshIcon } from '@/shared/ui/icons';
 
 type ApiHealth = 'checking' | 'available' | 'unavailable';
 
@@ -51,21 +47,12 @@ type LandingPageProps = {
 
 export function LandingPage() {
   const L = useL();
-  const {
-    state,
-    demoStatus,
-    login,
-    loginAsGuest,
-    loginAsDemo,
-    logout,
-    authNotice,
-  } = useCurrentUser();
+  const { state, demoStatus, login, loginAsGuest, logout, authNotice } =
+    useCurrentUser();
   const debugGuestMode = isDebugGuestMode(window.location.search);
   const demoRequested = isDemoModeRequested();
-  const demoEntryAvailable = Boolean(
-    demoRequested && demoStatus?.available === true,
-  );
-  const [demoChoiceOpen, setDemoChoiceOpen] = useState(false);
+  const demoEntryAvailable = demoRequested && demoStatus?.available !== false;
+  const authLoading = state.status === 'loading';
   useScreenView(ANALYTICS_SCREENS.landing);
 
   const trackLandingButton = (target: AnalyticsTarget): void => {
@@ -77,45 +64,20 @@ export function LandingPage() {
   };
 
   const enterService = (): void => {
-    if (state.status === 'loading') {
+    if (authLoading) {
       return;
     }
     const mapPath = withMobileLayout(
       withDemoRequest(debugGuestMode ? '/map?debug=1' : '/map'),
     );
-    if (state.status === 'signed-in') {
-      if (state.user.demo && demoStatus?.hasPreviousActivity) {
-        setDemoChoiceOpen(true);
-        return;
-      }
-      if (
-        !state.user.demo &&
-        state.user.loginProvider === 'local' &&
-        demoEntryAvailable
-      ) {
-        if (demoStatus?.hasPreviousActivity) {
-          setDemoChoiceOpen(true);
-        } else {
-          void loginAsDemo(mapPath, { requested: demoRequested });
-        }
-        return;
-      }
-      trackLandingButton(ANALYTICS_TARGETS.landingEnterMap);
-      window.location.assign(mapPath);
-      return;
-    }
-    if (debugGuestMode) {
+    if (state.status === 'signed-out' && debugGuestMode) {
       trackLandingButton(ANALYTICS_TARGETS.landingEnterMap);
       void loginAsGuest(mapPath);
       return;
     }
-    if (demoEntryAvailable) {
-      if (demoStatus?.hasPreviousActivity) {
-        setDemoChoiceOpen(true);
-        return;
-      }
+    if (state.status === 'signed-in' || demoEntryAvailable) {
       trackLandingButton(ANALYTICS_TARGETS.landingEnterMap);
-      void loginAsDemo(mapPath, { requested: demoRequested });
+      window.location.assign(mapPath);
       return;
     }
     trackLandingButton(ANALYTICS_TARGETS.landingLogin);
@@ -135,133 +97,46 @@ export function LandingPage() {
     enterService();
   };
 
-  const enterSelectedDemo = (reset: boolean): void => {
-    setDemoChoiceOpen(false);
-    trackLandingButton(ANALYTICS_TARGETS.landingEnterMap);
-    void loginAsDemo(withMobileLayout(withDemoRequest('/map')), {
-      requested: demoRequested,
-      reset,
-    });
-  };
-
   return (
-    <>
-      <LandingPageView
-        L={L}
-        authNotice={authNotice}
-        headerProfile={
-          state.status === 'signed-in'
-            ? {
-                displayName:
-                  state.user.name ?? state.user.email ?? state.user.id,
-                pictureUrl: state.user.pictureUrl,
-                demo: state.user.demo,
-              }
-            : null
-        }
-        headerActionLabel={
-          state.status === 'signed-out'
-            ? debugGuestMode || demoEntryAvailable
-              ? L('common:landing.action.startTrip')
-              : L('common:landing.navigation.signIn')
-            : L('common:header.text.goServices')
-        }
-        authLoading={state.status === 'loading'}
-        heroPrimaryLabel={
-          state.status === 'loading'
-            ? L('auth:mapUserControls.tooltip.preparing')
-            : state.status === 'signed-out' &&
-                !debugGuestMode &&
-                !demoEntryAvailable
-              ? L('auth:loginDialog.signIn')
-              : L('common:landing.action.planTrip')
-        }
-        heroPrimaryTarget={
-          state.status === 'signed-in' || debugGuestMode || demoEntryAvailable
-            ? ANALYTICS_TARGETS.landingEnterMap
-            : ANALYTICS_TARGETS.landingLogin
-        }
-        onHeaderAction={handleHeaderAction}
-        onHeroPrimaryAction={enterService}
-        onLogout={logout}
-        demo={state.status === 'signed-in' && state.user.demo === true}
-      />
-      <DemoChoiceDialog
-        open={demoChoiceOpen}
-        onClose={() => setDemoChoiceOpen(false)}
-        onContinue={() => enterSelectedDemo(false)}
-        onReset={() => enterSelectedDemo(true)}
-      />
-    </>
-  );
-}
-
-function DemoChoiceDialog({
-  open,
-  onClose,
-  onContinue,
-  onReset,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onContinue: () => void;
-  onReset: () => void;
-}) {
-  const L = useL();
-  const titleId = useId();
-  const descriptionId = useId();
-  const continueRef = useRef<HTMLButtonElement>(null);
-  if (!open) {
-    return null;
-  }
-  return (
-    <Dialog
-      className="landing-demo-choice"
-      labelledBy={titleId}
-      describedBy={descriptionId}
-      initialFocusRef={continueRef}
-      onClose={onClose}
-    >
-      <header className="landing-demo-choice-header">
-        <span className="landing-demo-choice-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24">
-            <circle cx="6" cy="17" r="2" />
-            <circle cx="18" cy="7" r="2" />
-            <path d="M7.8 16.1 16.2 7.9" />
-            <path d="M10 7H5v5" />
-          </svg>
-        </span>
-        <div className="landing-demo-choice-heading">
-          <span className="landing-demo-choice-eyebrow">{NL('DEMO')}</span>
-          <h2 id={titleId}>{L('common:landing.demoChoice.title')}</h2>
-        </div>
-        <IconButton
-          className="landing-demo-choice-close"
-          variant="ghost"
-          size="sm"
-          icon={<CloseIcon />}
-          aria-label={L('common:action.close')}
-          onClick={onClose}
-        />
-      </header>
-      <p id={descriptionId} className="landing-demo-choice-description">
-        {L('common:landing.demoChoice.description')}
-      </p>
-      <div className="landing-demo-choice-actions">
-        <Button
-          ref={continueRef}
-          className="landing-demo-choice-continue"
-          variant="primary"
-          startIcon={<FolderOpenIcon />}
-          onClick={onContinue}
-        >
-          {L('common:landing.demoChoice.action.continue')}
-        </Button>
-        <Button startIcon={<RefreshIcon />} onClick={onReset}>
-          {L('common:landing.demoChoice.action.resetAndStart')}
-        </Button>
-      </div>
-    </Dialog>
+    <LandingPageView
+      L={L}
+      authNotice={authNotice}
+      headerProfile={
+        state.status === 'signed-in'
+          ? {
+              displayName: state.user.name ?? state.user.email ?? state.user.id,
+              pictureUrl: state.user.pictureUrl,
+              demo: state.user.demo,
+            }
+          : null
+      }
+      headerActionLabel={
+        state.status === 'signed-out'
+          ? debugGuestMode || demoEntryAvailable
+            ? L('common:landing.action.startTrip')
+            : L('common:landing.navigation.signIn')
+          : L('common:header.text.goServices')
+      }
+      authLoading={authLoading}
+      heroPrimaryLabel={
+        authLoading
+          ? L('auth:mapUserControls.tooltip.preparing')
+          : state.status === 'signed-out' &&
+              !debugGuestMode &&
+              !demoEntryAvailable
+            ? L('auth:loginDialog.signIn')
+            : L('common:landing.action.planTrip')
+      }
+      heroPrimaryTarget={
+        state.status === 'signed-in' || debugGuestMode || demoEntryAvailable
+          ? ANALYTICS_TARGETS.landingEnterMap
+          : ANALYTICS_TARGETS.landingLogin
+      }
+      onHeaderAction={handleHeaderAction}
+      onHeroPrimaryAction={enterService}
+      onLogout={logout}
+      demo={state.status === 'signed-in' && state.user.demo === true}
+    />
   );
 }
 

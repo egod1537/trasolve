@@ -19,9 +19,7 @@ import {
 import { sessionCookieName, readSessionSecret } from '../auth/sessionCookie.js';
 import type { SessionService } from '../auth/sessionService.js';
 import { isDemoQueryEnabled } from '../configuration/demoMode.js';
-import type { TripController } from '../trip/tripController.js';
 import type { TripRepository } from '../trip/tripRepository.js';
-import { createDemoExampleTrip } from './demoExampleTrip.js';
 import { hasDemoRequestContext } from './demoRequestContext.js';
 
 const workspaceCookieName = 'trasolve_demo_workspace';
@@ -36,7 +34,6 @@ export class DemoModeHttpService {
     private readonly sessions: SessionService,
     private readonly currentUser: CurrentUserResolver,
     private readonly trips: TripRepository,
-    private readonly tripController: TripController,
   ) {}
 
   public async handle(
@@ -146,23 +143,31 @@ export class DemoModeHttpService {
   ): Promise<DemoStatus> {
     const workspace = await this.auth.getDemoWorkspace(userId);
     const trips = await this.trips.list(userId);
-    const example = workspace?.exampleTripId
-      ? trips.find(({ trip }) => trip.id === workspace.exampleTripId)?.trip
-      : undefined;
+    const exampleTripId = workspace?.exampleTripId ?? null;
+    const example = trips.find(({ trip }) => trip.id === exampleTripId)?.trip;
     const tutorial = await this.auth.getTutorialProgress(userId);
+    const hasTripActivity =
+      exampleTripId === null
+        ? trips.length > 0
+        : !example ||
+          trips.length !== 1 ||
+          example.updatedAt !== workspace?.exampleUpdatedAt;
+    const awaitingFirstTrip =
+      exampleTripId === null &&
+      tutorial.status === 'in-progress' &&
+      tutorial.step === 'create' &&
+      tutorial.tripId === null;
     const hasPreviousActivity = Boolean(
       workspace?.initialized &&
       (workspace.activity ||
-        !example ||
-        trips.length !== 1 ||
-        example.updatedAt !== workspace.exampleUpdatedAt ||
-        tutorial.status !== 'not-started'),
+        hasTripActivity ||
+        (tutorial.status !== 'not-started' && !awaitingFirstTrip)),
     );
     return demoStatusSchema.parse({
       available: isDemoQueryEnabled(),
       active,
       hasPreviousActivity,
-      exampleTripId: workspace?.exampleTripId ?? null,
+      exampleTripId,
     });
   }
 
@@ -171,28 +176,20 @@ export class DemoModeHttpService {
     const current = previous
       .catch(() => undefined)
       .then(async () => {
-        const workspace = await this.auth.getDemoWorkspace(userId);
-        if (reset) {
-          await this.trips.deleteAll(userId);
-          await this.auth.saveTutorialProgress(
-            userId,
-            initialTutorialProgress(),
-          );
-        } else if (workspace?.initialized) {
+        if (!reset && (await this.auth.getDemoWorkspace(userId))?.initialized) {
           return;
         }
-        const input = createDemoExampleTrip();
-        const existing = reset
-          ? undefined
-          : (await this.trips.list(userId)).find(
-              ({ trip }) => trip.title === input.title,
-            );
-        const example =
-          existing ?? (await this.tripController.createTrip(userId, input));
+        if (reset) {
+          await this.trips.deleteAll(userId);
+        }
+        await this.auth.saveTutorialProgress(userId, {
+          ...initialTutorialProgress(),
+          status: 'in-progress',
+        });
         await this.auth.saveDemoWorkspace(userId, {
           initialized: true,
-          exampleTripId: example.trip.id,
-          exampleUpdatedAt: example.trip.updatedAt,
+          exampleTripId: null,
+          exampleUpdatedAt: null,
           activity: false,
         });
       });

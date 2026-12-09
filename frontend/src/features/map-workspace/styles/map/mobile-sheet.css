@@ -170,12 +170,8 @@
   .bottom-map-controls .map-tool-panel {
     --map-tool-cell-width: 44px;
     width: max-content;
-    max-width: 100%;
     flex: 0 1 auto;
     min-width: 0;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: thin;
   }
 
   .trip-map-page:has(

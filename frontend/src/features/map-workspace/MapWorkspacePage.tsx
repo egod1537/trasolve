@@ -1,11 +1,13 @@
-import { useCommandRuntime } from './command-console/CommandProvider';
 import { CatalogCommands } from './command-console/CatalogCommands';
 import { Component } from 'react';
 import type { Trip } from '@trasolve/shared';
 import { GoogleMap } from '@/map/components/GoogleMap';
 import { TripPickerPopup } from '@/features/map-workspace/components/TripPickerPopup';
 import { TripSession } from '@/features/map-workspace/components/TripSession';
-import { TripCreationRequests } from './controller/TripCreationRequests';
+import {
+  TripCreationRequests,
+  type TripCreationIntent,
+} from './controller/TripCreationRequests';
 import { demoTrip } from '@/features/map-workspace/data/demoTrip';
 import { seoulDemoTrip } from '@/features/map-workspace/data/seoulDemoTrip';
 import { tripViewToInput, type Trip as TripView } from '@/entities/trip';
@@ -19,11 +21,11 @@ import '@/features/map-workspace/styles/trip-maps.css';
 import type { Localize } from '@/shared/i18n';
 import { hasOpenDialog } from '@/shared/ui/Dialog';
 import { AnalyticsOverlay } from '@/features/analytics-overlay';
-import { TutorialWorkspaceBridge, useTutorial } from '@/features/onboarding';
+import { TutorialWorkspaceBridge } from '@/features/onboarding';
 
 type Action = 'opening' | 'creating' | 'deleting';
 type OperationErrors = Record<Action, string | null>;
-type Props = MapWorkspaceRouteState & {
+export type MapWorkspaceViewProps = MapWorkspaceRouteState & {
   L: Localize;
   actorId: string;
   authNotice: string | null;
@@ -45,22 +47,11 @@ type State = {
   operationErrors: OperationErrors;
 };
 
-export function GuidedWorkspace(
-  props: Omit<Props, 'onTutorialCreated' | 'beforeNavigate'>,
-) {
-  const tutorial = useTutorial();
-  const { beforeNavigate } = useCommandRuntime();
-  return (
-    <MapWorkspaceFeatureView
-      {...props}
-      onTutorialCreated={(tripId) => tutorial?.created(tripId)}
-      beforeNavigate={beforeNavigate}
-    />
-  );
-}
-
-class MapWorkspaceFeatureView extends Component<Props, State> {
-  public constructor(props: Props) {
+export class MapWorkspaceFeatureView extends Component<
+  MapWorkspaceViewProps,
+  State
+> {
+  public constructor(props: MapWorkspaceViewProps) {
     super(props);
     this.repository = new HttpTripRepository();
     this.creation = new TripCreationRequests(this.repository);
@@ -292,13 +283,9 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
     void this.runAction(
       'creating',
       (signal) =>
-        this.creation.create(
-          this.props.actorId,
+        this.createNewTrip(
+          this.props.L('map:mapWorkspacePage.title.newTravel'),
           'new-trip',
-          {
-            title: this.props.L('map:mapWorkspacePage.title.newTravel'),
-            days: [],
-          },
           signal,
         ),
       (trip) => {
@@ -309,12 +296,20 @@ class MapWorkspaceFeatureView extends Component<Props, State> {
   };
 
   private readonly createNamedTrip = (title: string, signal: AbortSignal) =>
-    this.creation.create(
+    this.createNewTrip(title, { title }, signal);
+
+  private createNewTrip(
+    title: string,
+    intent: TripCreationIntent,
+    signal: AbortSignal,
+  ): Promise<Trip> {
+    return this.creation.create(
       this.props.actorId,
-      { title },
+      intent,
       { title, days: [] },
       signal,
     );
+  }
 
   private createExampleTrip(
     exampleTrip: TripView,

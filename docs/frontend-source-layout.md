@@ -73,6 +73,24 @@ without changing the owner's data. Selection and detail cards exclude hidden day
 The bulk control reuses the existing localized `all` label and an eye icon;
 `aria-pressed="mixed"` represents partially visible days. Empty trips disable it.
 
+## Demo map entry
+
+The landing page passes the demo query through to the map. The auth feature's
+`useDemoMapEntry` checks workspace activity before a normal demo map entry,
+including entry from a direct link or after the demo session expires.
+`DemoChoiceDialog` imports its stylesheet alongside the component and uses
+`--shadow-map-overlay`. Continuing keeps the saved workspace. Fresh entry and
+reset start the guide at travel creation with an empty trip catalog. Creating
+the trip adds the Seoul and Busan example layers to that trip, and the guide
+advances to place search. An explicit `trip` link opens its requested trip.
+
+Browser verification against the local backend covered fresh entry, direct
+links with and without a trip ID, history after the session expired, the landing
+page's profile menu and primary button in mobile layout, and Escape to return
+home. Continuing preserved the saved trip. Fresh entry, reloading before
+creation, and resetting each showed the create step with an empty trip list.
+Creating from the guide saved one trip with both layers and opened place search.
+
 ## Asynchronous work and maps
 
 Requests accept AbortSignal. After an await, cancelled or superseded work must not
@@ -202,6 +220,19 @@ under the existing session-storage version. Model history includes message text
 only. Existing `renderAssistantActions` still receives the completed answer's
 captured trip-selection context and retains the command/preview/apply boundary.
 Autoscroll follows output while pinned to the bottom and lets the user scroll up.
+
+For AI trip edits that need a place choice, `TripPlanPlaceChoices` renders an
+inline card with shared buttons and the map surface tokens. It imports
+`trip-plan-place-choices.css` beside the component. The preparation step owns
+which search terms are still eligible, and the chooser disables empty, invalid,
+and already-used terms. Selecting a candidate keeps keyboard focus within the
+plan, and Apply appears when the change preview is ready.
+
+Browser verification used real AI and Google Places responses. On desktop,
+keyboard selection and Apply saved the chosen Hwangji Pond result, which stayed
+in the itinerary after reloading. The 390px dark-mode card wrapped the Korean
+addresses, and cancelling from its preview sent no save request. A query with
+no results stayed open for editing and a distinct search returned new candidates.
 
 ## First-use map tutorial
 

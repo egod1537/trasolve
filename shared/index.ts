@@ -462,3 +462,8 @@ export {
 } from './schemas/workspaceCommand.js';
 
 export { quoteRouteTokens } from './domain/tokenCosts.js';
+
+export {
+  readChatAssistantDocument,
+  type ChatAssistantDocument,
+} from './domain/chatAssistantDocument.js';

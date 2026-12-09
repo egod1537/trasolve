@@ -1,6 +1,6 @@
 import { withMobileLayout } from '@/shared/config/mobileLayout';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AuthUser, GoogleOAuthResult } from '@trasolve/shared';
+import type { AuthUser, DemoStatus, GoogleOAuthResult } from '@trasolve/shared';
 import { consumeGoogleOAuthResult } from '@/features/auth/api/googleOAuth';
 import {
   fetchCurrentUser,
@@ -16,7 +16,7 @@ import {
 import { L } from '@/shared/i18n';
 import { AUTH_SESSION_EVENT } from '@/shared/api/authEvents';
 import { enterDemo, fetchDemoStatus } from '../api/demo';
-import type { DemoStatus } from '@trasolve/shared';
+import { isDemoModeRequested } from './demoRequest';
 
 export type CurrentUserState =
   | { status: 'loading' }
@@ -64,7 +64,9 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
   const [state, setState] = useState<CurrentUserState>({ status: 'loading' });
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null);
+  const [demoEntryPending, setDemoEntryPending] = useState(false);
   const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const demoEntryInFlight = useRef(false);
   const refreshRevision = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -72,18 +74,30 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
     const demoRequest = fetchDemoStatus().catch(() => null);
     try {
       const user = await fetchCurrentUser();
-      const demo = user ? undefined : await demoRequest;
+      const requested = isDemoModeRequested();
+      const canEnterDemo = !user || user.demo || user.loginProvider === 'local';
+      const demo =
+        !user || (requested && canEnterDemo) ? await demoRequest : undefined;
       if (revision !== refreshRevision.current) {
+        return;
+      }
+      if (reportSessionFailure && requested && canEnterDemo && !demo) {
+        setSessionUnavailable(true);
         return;
       }
       if (user && !readLastLoginProvider()) {
         rememberLastLoginProvider(user.loginProvider);
       }
+      if (demo !== undefined) {
+        setDemoStatus(demo);
+      }
       setState(user ? { status: 'signed-in', user } : { status: 'signed-out' });
       setSessionUnavailable(false);
-      const resolvedDemo = demo === undefined ? await demoRequest : demo;
-      if (revision === refreshRevision.current) {
-        setDemoStatus(resolvedDemo);
+      if (demo === undefined) {
+        const resolvedDemo = await demoRequest;
+        if (revision === refreshRevision.current) {
+          setDemoStatus(resolvedDemo);
+        }
       }
     } catch {
       if (revision !== refreshRevision.current) {
@@ -208,32 +222,28 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
     [],
   );
 
-  const loginAsDemo = useCallback(
-    async (
-      returnTo = window.location.pathname,
-      options: { requested: boolean; reset?: boolean },
-    ) => {
-      returnTo = withMobileLayout(returnTo);
-      setAuthNotice(null);
-      try {
-        const result = await enterDemo(
-          options.requested,
-          options.reset === true,
-        );
-        setDemoStatus(result.status);
-        setState({ status: 'signed-in', user: result.user });
-        if (returnTo !== window.location.pathname + window.location.search) {
-          window.location.assign(returnTo);
-        }
-      } catch {
-        setState({ status: 'signed-out' });
-        setAuthNotice(
-          L('auth:useCurrentUser.text.failedLoadLoginResultsTryAgain'),
-        );
-      }
-    },
-    [],
-  );
+  const loginAsDemo = useCallback(async (reset: boolean): Promise<boolean> => {
+    if (demoEntryInFlight.current) {
+      return false;
+    }
+    demoEntryInFlight.current = true;
+    setDemoEntryPending(true);
+    setAuthNotice(null);
+    try {
+      const result = await enterDemo(isDemoModeRequested(), reset);
+      setDemoStatus(result.status);
+      setState({ status: 'signed-in', user: result.user });
+      return true;
+    } catch {
+      setAuthNotice(
+        L('auth:useCurrentUser.text.failedLoadLoginResultsTryAgain'),
+      );
+      return false;
+    } finally {
+      demoEntryInFlight.current = false;
+      setDemoEntryPending(false);
+    }
+  }, []);
 
   const logout = useCallback(async () => {
     await requestLogout();
@@ -244,6 +254,7 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
     () => ({
       state,
       demoStatus,
+      demoEntryPending,
       login,
       loginAsGuest,
       loginAsDemo,
@@ -256,6 +267,7 @@ export function useCurrentUser({ reportSessionFailure = false } = {}) {
     [
       state,
       demoStatus,
+      demoEntryPending,
       login,
       loginAsGuest,
       loginAsDemo,

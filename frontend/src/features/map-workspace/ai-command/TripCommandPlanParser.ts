@@ -1,4 +1,8 @@
-import { tripCommandPlanSchema, type TripCommandPlan } from '@trasolve/shared';
+import {
+  readChatAssistantDocument,
+  tripCommandPlanSchema,
+  type TripCommandPlan,
+} from '@trasolve/shared';
 import { findUnsupportedOperation } from './TripCommandPlanValidation';
 
 export type TripCommandPlanParseFailure = Readonly<{
@@ -25,9 +29,15 @@ export type TripCommandPlanParseResult =
 export function parseTripCommandPlanText(
   text: string,
 ): TripCommandPlanParseResult {
-  const document = extractSingleJsonDocument(text);
-  if (!document.success) {
-    return document;
+  const document = readChatAssistantDocument(text, true);
+  if (document.kind !== 'proposal') {
+    return {
+      success: false,
+      error: {
+        kind: 'json_parse',
+        timings: { jsonParseMs: 0, schemaValidationMs: 0 },
+      },
+    };
   }
 
   let value: unknown;
@@ -67,26 +77,4 @@ export function parseTripCommandPlanText(
     plan: parsed.data,
     timings: { jsonParseMs, schemaValidationMs },
   };
-}
-
-function extractSingleJsonDocument(
-  text: string,
-):
-  | { success: true; json: string }
-  | { success: false; error: TripCommandPlanParseFailure } {
-  const trimmed = text.trim();
-  const fenced = /^```json\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
-  if (fenced) {
-    return { success: true, json: fenced[1].trim() };
-  }
-  if (trimmed.startsWith('```') || trimmed.endsWith('```')) {
-    return {
-      success: false,
-      error: {
-        kind: 'json_parse',
-        timings: { jsonParseMs: 0, schemaValidationMs: 0 },
-      },
-    };
-  }
-  return { success: true, json: trimmed };
 }

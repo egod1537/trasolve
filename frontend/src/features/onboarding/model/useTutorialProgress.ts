@@ -20,20 +20,24 @@ export function useTutorialProgress(
   const lifetime = useRef<AbortController | null>(null);
   const queue = useRef(Promise.resolve());
   const pending = useRef<TutorialProgress | null>(null);
+  const saveRevision = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
+    const revisionAtStart = saveRevision.current;
+    const isCurrentRead = () =>
+      !controller.signal.aborted && saveRevision.current === revisionAtStart;
     void readTutorial(userId, controller.signal)
       .then((progress) => {
-        if (!controller.signal.aborted) {
+        if (isCurrentRead()) {
           setInitial(progress);
           setError(false);
           loaded(progress);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) {
+        if (isCurrentRead()) {
           setError(true);
           loaded(null);
         }
@@ -48,6 +52,7 @@ export function useTutorialProgress(
 
   const save = useCallback(
     (progress: TutorialProgress) => {
+      saveRevision.current += 1;
       setInitial(progress);
       pending.current = progress;
       const controller = lifetime.current;

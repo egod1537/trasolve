@@ -194,7 +194,7 @@ export const tripCommandPlanOperationSchema = z.discriminatedUnion('op', [
 const itineraryIntentSchema = z.strictObject({
   kind: z.enum(['itinerary', 'extend']),
   days: z.number().int().min(1).max(TRIP_MAX_DAYS),
-  duration: z.string().trim().min(1).max(48),
+  duration: z.string().trim().min(1).max(48).optional(),
   destination: z
     .strictObject({
       city: z.string().trim().min(1).max(100),
@@ -230,6 +230,10 @@ export const tripCommandPlanValidationErrorCodeSchema = z.enum([
   'destination_not_found',
   'intent_conflict',
   'lookup_unavailable',
+  'lookup_rate_limited',
+  'lookup_timeout',
+  'lookup_network_error',
+  'lookup_provider_denied',
   'lookup_invalid_response',
   'lookup_failed',
   'place_lookup_limit',

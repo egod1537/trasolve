@@ -169,7 +169,6 @@ async function startBackend(): Promise<void> {
         sessions,
         currentUser,
         persistence.trips,
-        tripController,
       ),
       consentHttp,
     );

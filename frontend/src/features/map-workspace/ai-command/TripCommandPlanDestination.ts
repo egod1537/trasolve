@@ -3,14 +3,19 @@ import {
   type TripPlanDiagnosticSink,
 } from './TripCommandPlanDiagnostics';
 import type {
+  GoogleMapsLanguageCode,
   PlaceAutocompleteResponse,
   PlaceDetails,
   TripCommandPlan,
 } from '@trasolve/shared';
-import type { TripPlanPlaceRequests } from './TripCommandPlanPlaceRequests';
+import {
+  readPlaceCandidateDetails,
+  type TripPlanPlaceRequests,
+} from './TripCommandPlanPlaceRequests';
 import { L } from '@/shared/i18n';
 import {
   TripCommandPlanError,
+  canRetryTripPlanLookup,
   classifyTripPlanLookupError,
 } from './TripCommandPlanError';
 import {
@@ -68,11 +73,11 @@ export async function resolvePlanDestination(
         previousUserRequest,
       )
     : (readExplicitTripRequest(userRequest) ?? followUpDestination);
-  const newDays = plan.operations.filter((op) => op.op === 'add_day').length;
   if (!explicit) {
     if (
-      (newDays && classifyTripDayIntent(userRequest).kind === 'TOTAL_PLAN') ||
-      plan.intent?.kind === 'itinerary'
+      plan.intent?.kind === 'itinerary' ||
+      (plan.operations.some(({ op }) => op === 'add_day') &&
+        classifyTripDayIntent(userRequest).kind === 'TOTAL_PLAN')
     ) {
       reportTripPlanDiagnostic(onDiagnostic, {
         stage: 'destination',
@@ -92,13 +97,18 @@ export async function resolvePlanDestination(
       requests,
       onDiagnostic,
       choosePlace &&
-        ((candidates) =>
-          choosePlace({
+        (async (candidates) => {
+          const answer = await choosePlace({
             kind: 'destination',
             stepId: firstPlace.stepId,
             name: explicit.destination,
             candidates,
-          })),
+          });
+          if (typeof answer !== 'string') {
+            throw destinationError('destination_ambiguous');
+          }
+          return answer;
+        }),
     );
   } catch (cause) {
     if (!(cause instanceof TripCommandPlanError)) {
@@ -148,20 +158,22 @@ async function lookupDestination(
   const { destination: query, qualifier, countryCode } = requested;
   const search = qualifier ? `${query}, ${qualifier}` : query;
   const first = await requests.search(search, countryCode);
-  let matches = await verifyDestinationCandidates(
+  let { matches, failure } = await verifyDestinationCandidates(
     first.suggestions,
     requested,
     requests,
     onDiagnostic,
   );
-  if (!matches.length && search !== query) {
+  if (!matches.length && !canRetryTripPlanLookup(failure) && search !== query) {
     const alternate = await requests.search(query, countryCode);
-    matches = await verifyDestinationCandidates(
+    const result = await verifyDestinationCandidates(
       alternate.suggestions,
       requested,
       requests,
       onDiagnostic,
     );
+    matches = result.matches;
+    failure = result.failure ?? failure;
   }
 
   if (!matches.length) {
@@ -170,7 +182,7 @@ async function lookupDestination(
       outcome: 'rejected',
       reason: 'destination_candidates',
     });
-    throw destinationError('destination_not_found');
+    throw failure ?? destinationError('destination_not_found');
   }
   // A locality contained in one identically named region is the narrower match.
   const city = matches.find((match) => match.destination.kind === 'city');
@@ -184,7 +196,7 @@ async function lookupDestination(
           isInVerifiedRegion(city.place, region.place, region.place.id)
         ? city
         : undefined;
-  if (unique) {
+  if (unique && !failure && !unique.needsConfirmation) {
     return unique.destination;
   }
   const id = await choose?.(matches.map(({ place }) => place));
@@ -200,7 +212,7 @@ async function verifyDestinationCandidates(
   requested: RequestedDestination,
   requests: TripPlanPlaceRequests,
   onDiagnostic?: TripPlanDiagnosticSink,
-): Promise<{ place: PlaceDetails; destination: VerifiedDestination }[]> {
+) {
   const { destination: query, qualifier, countryCode } = requested;
   const typed = suggestions.filter(
     (candidate) =>
@@ -229,10 +241,26 @@ async function verifyDestinationCandidates(
       ? 'ja'
       : 'en';
   const matches = [];
+  let failure: TripCommandPlanError | undefined;
+  const read = async (id: string, language: GoogleMapsLanguageCode) => {
+    const result = await readPlaceCandidateDetails(requests, id, language);
+    if ('place' in result) {
+      return result.place;
+    }
+    if (!canRetryTripPlanLookup(failure)) {
+      failure = result.error;
+    }
+    reportTripPlanDiagnostic(onDiagnostic, {
+      stage: 'destination',
+      outcome: 'pending',
+      reason: 'lookup_request_failed',
+    });
+  };
   for (const candidate of candidates) {
     const kind = isLocality(candidate) ? 'city' : 'region';
-    const place = await requests.details(candidate.placeId, languageCode);
+    const place = await read(candidate.placeId, languageCode);
     if (
+      !place ||
       place.id !== candidate.placeId ||
       !place.countryCode ||
       (countryCode && countryCode !== place.countryCode)
@@ -252,16 +280,19 @@ async function verifyDestinationCandidates(
       matchesQualifier(details, qualifier) ||
       isCountryLabel(confirmedCountry, qualifier);
     let names = namesFrom(place);
-    if (!matchesLabel(names) || !matchesScope(place)) {
-      const alternate = await requests.details(
+    let administrativeRegions = regionNames(place, 'region');
+    let scopeMatches = matchesScope(place);
+    if (!matchesLabel(names) || !scopeMatches) {
+      const alternate = await read(
         place.id,
         languageCode === 'en' ? 'ja' : 'en',
       );
       if (
-        alternate.id !== place.id ||
-        alternate.countryCode !== place.countryCode ||
-        alternate.location.lat !== place.location.lat ||
-        alternate.location.lng !== place.location.lng
+        alternate &&
+        (alternate.id !== place.id ||
+          alternate.countryCode !== place.countryCode ||
+          alternate.location.lat !== place.location.lat ||
+          alternate.location.lng !== place.location.lng)
       ) {
         reportTripPlanDiagnostic(onDiagnostic, {
           stage: 'destination',
@@ -270,13 +301,23 @@ async function verifyDestinationCandidates(
         });
         continue;
       }
-      names = [...new Set([...names, ...namesFrom(alternate)])];
-      if (
-        !matchesLabel(names) ||
-        (!matchesScope(place) && !matchesScope(alternate))
-      ) {
-        continue;
+      if (alternate) {
+        names = [...new Set([...names, ...namesFrom(alternate)])];
+        administrativeRegions = [
+          ...new Set([
+            ...administrativeRegions,
+            ...regionNames(alternate, 'region'),
+          ]),
+        ];
+        scopeMatches ||= matchesScope(alternate);
       }
+    }
+    const needsConfirmation = !matchesLabel(names);
+    if (
+      !scopeMatches ||
+      (needsConfirmation && !normalizedMatches.includes(candidate))
+    ) {
+      continue;
     }
     const destination = Object.freeze({
       requestedLabel: query,
@@ -284,8 +325,21 @@ async function verifyDestinationCandidates(
       countryCode: place.countryCode,
       kind,
       names: Object.freeze(names),
+      regionNames: Object.freeze(administrativeRegions),
     });
-    matches.push({ place, destination });
+    const label = place.name.trim();
+    matches.push({
+      place:
+        label && label !== place.id
+          ? place
+          : {
+              ...place,
+              name: candidate.text,
+              address: place.address || candidate.secondaryText || undefined,
+            },
+      destination,
+      needsConfirmation,
+    });
   }
   reportTripPlanDiagnostic(onDiagnostic, {
     stage: 'destination',
@@ -295,7 +349,7 @@ async function verifyDestinationCandidates(
     candidateCount: candidates.length,
     matchCount: matches.length,
   });
-  return matches;
+  return { matches, failure };
 }
 
 function regionNames(

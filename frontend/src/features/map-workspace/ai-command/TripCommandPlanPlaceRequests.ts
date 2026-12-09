@@ -1,11 +1,16 @@
 import {
   getGoogleMapsLocale,
+  type GoogleMapsLanguageCode,
   type PlaceAutocompleteResponse,
   type PlaceDetails,
 } from '@trasolve/shared';
-import { getPlace, searchPlaces } from '@/shared/api/places';
+import { getPlace, PlacesHttpError, searchPlaces } from '@/shared/api/places';
 import { getLanguage, L } from '@/shared/i18n';
-import { TripCommandPlanError } from './TripCommandPlanError';
+import {
+  canRetryTripPlanLookup,
+  classifyTripPlanLookupError,
+  TripCommandPlanError,
+} from './TripCommandPlanError';
 
 const limits = { autocomplete: 21, details: 42, total: 56 } as const;
 
@@ -26,6 +31,9 @@ export function createTripPlanPlaceRequests(
   scope = createTripPlanPlaceRequestScope(),
 ) {
   const { counts, searches, details, locale } = scope;
+  // A different search in the same attempt can return the same failed ID.
+  // Only a new preparation attempt may dispatch that lookup again.
+  const failures = new Map<string, unknown>();
 
   function request<T>(
     kind: PlaceRequestKind,
@@ -38,20 +46,23 @@ export function createTripPlanPlaceRequests(
     if (existing) {
       return existing;
     }
+    const failureKey = `${kind}:${key}`;
+    if (failures.has(failureKey)) {
+      return Promise.reject(failures.get(failureKey));
+    }
     if (
       counts[kind] >= limits[kind] ||
       counts.autocomplete + counts.details >= limits.total
     ) {
       throw new TripCommandPlanError(
         'place_lookup_limit',
-        L(
-          'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
-        ),
+        L('place:googlePlaceCard.description.failedLoadLocationInformation'),
       );
     }
     counts[kind]++;
     const result = call().catch((cause: unknown) => {
       pending.delete(key);
+      failures.set(failureKey, cause);
       throw cause;
     });
     pending.set(key, result);
@@ -86,3 +97,27 @@ export function createTripPlanPlaceRequests(
 export type TripPlanPlaceRequests = ReturnType<
   typeof createTripPlanPlaceRequests
 >;
+
+export async function readPlaceCandidateDetails(
+  requests: TripPlanPlaceRequests,
+  placeId: string,
+  languageCode?: GoogleMapsLanguageCode,
+): Promise<{ place: PlaceDetails } | { error: TripCommandPlanError }> {
+  try {
+    return { place: await requests.details(placeId, languageCode) };
+  } catch (cause) {
+    const error = classifyTripPlanLookupError(cause);
+    if (
+      error &&
+      (error.code === 'lookup_invalid_response' ||
+        (canRetryTripPlanLookup(error) &&
+          error.code !== 'lookup_rate_limited') ||
+        (cause instanceof PlacesHttpError &&
+          cause.status === 404 &&
+          cause.code === 'PLACE_NOT_FOUND'))
+    ) {
+      return { error };
+    }
+    throw cause;
+  }
+}

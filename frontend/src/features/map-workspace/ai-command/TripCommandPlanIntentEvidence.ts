@@ -3,8 +3,13 @@ import {
   englishCount,
   japaneseCount,
   koreanCount,
+  readDayAdditions,
 } from './TripCommandPlanDayAddition';
-import { isValidItineraryDuration } from './TripCommandPlanItineraryRequest';
+import {
+  isValidItineraryDuration,
+  readKoreanDateRanges,
+  readKoreanItineraryDuration,
+} from './TripCommandPlanItineraryRequest';
 
 type Intent = NonNullable<TripCommandPlan['intent']>;
 
@@ -23,10 +28,16 @@ export function normalizeEvidence(text: string): string {
 
 /** Exact labels in the user's messages, with lexical boundaries and attached particles. */
 export function mentionsEvidence(text: string, label: string): boolean {
-  const source = normalizeEvidence(text);
-  const token = normalizeEvidence(label);
+  const { done } = evidenceOffsets(
+    normalizeEvidence(text),
+    normalizeEvidence(label),
+  ).next();
+  return !done;
+}
+
+function* evidenceOffsets(source: string, token: string): Generator<number> {
   if (!token) {
-    return false;
+    return;
   }
   const boundaries =
     !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(token);
@@ -44,10 +55,9 @@ export function mentionsEvidence(text: string, label: string): boolean {
         : jaSuffix.test(right) ||
           !/[\p{Script=Han}\p{Script=Katakana}]/u.test(right[0] ?? ''));
     if (leftFits && rightFits) {
-      return true;
+      yield index;
     }
   }
-  return false;
 }
 
 export function referredUserRequest(
@@ -73,91 +83,109 @@ export function referredUserRequest(
 
 /** Interpret the quoted quantity, which is independent of sentence structure. */
 export function durationEvidenceCount(phrase: string): number | undefined {
-  const text = normalizeEvidence(phrase);
+  const duration = readDurationEvidence(normalizeEvidence(phrase));
+  return duration && isValidItineraryDuration(duration.days, duration.nights)
+    ? duration.days
+    : undefined;
+}
+
+function readDurationEvidence(
+  text: string,
+): { days: number; nights?: number } | undefined {
   const korean = /^(?:(\d+)\s*박\s*)?(\d+)\s*일(?:간|짜리|\s*동안)?$/u.exec(
     text,
   );
   if (korean) {
-    const days = Number(korean[2]);
-    return isValidItineraryDuration(
-      days,
-      korean[1] ? Number(korean[1]) : undefined,
-    )
-      ? days
-      : undefined;
+    return {
+      days: Number(korean[2]),
+      nights: korean[1] ? Number(korean[1]) : undefined,
+    };
   }
   const english =
-    /^(?:([a-z]+|\d+)[ -]nights?\s+)?([a-z]+|\d+)[ -]days?$/u.exec(text);
+    /^(?:([a-z]+|\d+)[ -]nights?\s+(?:and\s+)?)?([a-z]+|\d+)[ -]days?$/u.exec(
+      text,
+    );
   if (english) {
-    const days = englishCount(english[2]);
-    return isValidItineraryDuration(
-      days,
-      english[1] ? englishCount(english[1]) : undefined,
-    )
-      ? days
-      : undefined;
+    return {
+      days: englishCount(english[2]),
+      nights: english[1] ? englishCount(english[1]) : undefined,
+    };
   }
   const japanese =
-    /^(?:(\d+|[一二三四五六七八九十]+)\s*泊\s*)?(\d+|[一二三四五六七八九十]+)\s*日(?:間)?$/u.exec(
+    /^(?:(\d+|[〇一二三四五六七八九十]+)\s*泊\s*)?(\d+|[〇一二三四五六七八九十]+)\s*日(?:間)?$/u.exec(
       text,
     );
   if (japanese) {
-    const days = japaneseCount(japanese[2]);
-    return isValidItineraryDuration(
-      days,
-      japanese[1] ? japaneseCount(japanese[1]) : undefined,
-    )
-      ? days
-      : undefined;
+    return {
+      days: japaneseCount(japanese[2]),
+      nights: japanese[1] ? japaneseCount(japanese[1]) : undefined,
+    };
   }
   const days = koreanCount(text);
-  return isValidItineraryDuration(days) ? days : undefined;
+  return Number.isNaN(days) ? undefined : { days };
 }
 
-export function hasGroundedDuration(
-  intent: Intent,
-  latest: string,
-  previous: string | undefined,
-): boolean {
-  if (durationEvidenceCount(intent.duration) !== intent.days) {
-    return false;
-  }
-  if (mentionsDuration(latest, intent.duration)) {
+export function conflictsWithDuration(intent: Intent, latest: string): boolean {
+  const quotedCount = intent.duration
+    ? durationEvidenceCount(intent.duration)
+    : undefined;
+  if (quotedCount !== undefined && quotedCount !== intent.days) {
     return true;
   }
-  const referred = referredUserRequest(latest, previous, 'duration');
-  return (
-    !!referred &&
-    !hasExplicitDuration(latest) &&
-    mentionsDuration(referred, intent.duration)
-  );
-}
-
-function hasExplicitDuration(text: string): boolean {
-  const source = normalizeEvidence(text);
+  const source = normalizeEvidence(latest);
+  const additions = readDayAdditions(source);
+  if (additions.length > 1) {
+    return true;
+  }
+  if (additions.length === 1) {
+    return intent.kind !== 'extend' || additions[0].added !== intent.days;
+  }
   const forms = source.matchAll(
-    /(?:\d+\s*일(?!차)|하루|이틀|사흘|나흘|닷새|엿새|이레|여드레|아흐레|열흘|(?:[a-z]+|\d+)[ -]days?\b|(?:\d+|[一二三四五六七八九十]+)日(?:間)?)/gu,
+    /(?:(?:\d+\s*박\s*)?\d+\s*일(?!차)(?:간|짜리|\s*동안)?|하루|이틀|사흘|나흘|닷새|엿새|이레|여드레|아흐레|열흘|(?:(?:[a-z]+|\d+)[ -]nights?\s+(?:and\s+)?)?(?:[a-z]+|\d+)[ -]days?\b|(?:(?:\d+|[〇一二三四五六七八九十]+)\s*泊\s*)?(?:\d+|[〇一二三四五六七八九十]+)\s*日(?:間)?)/gu,
   );
-  return Array.from(forms).some(
-    ([form]) =>
-      durationEvidenceCount(form) !== undefined &&
-      mentionsDuration(source, form),
-  );
+  const dates = readKoreanDateRanges(source);
+  if (dates.some(({ days }) => !days)) {
+    return true;
+  }
+  const counts = new Set(dates.map(({ days }) => days));
+  const korean = readKoreanItineraryDuration(source);
+  for (const { 0: form, index } of forms) {
+    const isCalendarDate =
+      /^\d+\s*[일日]/u.test(form) &&
+      /\d+\s*[월月]\s*$/u.test(source.slice(0, index));
+    if (
+      isCalendarDate ||
+      dates.some(({ start, end }) => start <= index && index < end)
+    ) {
+      continue;
+    }
+    const duration = readDurationEvidence(form);
+    if (
+      !duration ||
+      Number.isNaN(duration.days) ||
+      (duration.nights !== undefined && Number.isNaN(duration.nights)) ||
+      (korean?.index !== index && !mentionsDuration(source, form, index)) ||
+      expresslyExcludes(source, form)
+    ) {
+      continue;
+    }
+    if (!isValidItineraryDuration(duration.days, duration.nights)) {
+      return true;
+    }
+    counts.add(duration.days);
+  }
+  return counts.size === 1 && !counts.has(intent.days);
 }
 
 export function expresslyExcludes(text: string, label: string): boolean {
   const source = normalizeEvidence(text);
   const token = normalizeEvidence(label);
-  for (
-    let at = source.indexOf(token);
-    token && at !== -1;
-    at = source.indexOf(token, at + token.length)
-  ) {
+  for (const at of evidenceOffsets(source, token)) {
     const before = source.slice(0, at);
     const after = source.slice(at + token.length);
     if (
-      /\b(?:not|except|instead of)\s*$/u.test(before) ||
-      /^(?:은|는|을|를)?\s*(?:말고|제외|빼고)|^(?:ではなく|じゃなく|を除く)/u.test(
+      /\b(?:not|except|instead of|excluding|skip|avoid)\s*$/u.test(before) ||
+      /^(?:은|는|을|를)?\s*(?:말고|제외|빼고|빼\s*줘)|^(?:ではなく|じゃなく|を除く)/u.test(
         after,
       )
     ) {
@@ -167,36 +195,37 @@ export function expresslyExcludes(text: string, label: string): boolean {
   return false;
 }
 
-function mentionsDuration(text: string, quote: string): boolean {
-  const source = normalizeEvidence(text);
-  const token = normalizeEvidence(quote);
+function mentionsDuration(
+  source: string,
+  token: string,
+  index: number,
+): boolean {
+  const after = source.slice(index + token.length);
   if (!token.includes('日')) {
-    // “하루에” is a per-day constraint, not a one-day trip.
-    return mentionsEvidence(source, token) && !source.includes(token + '에');
+    // Ignore per-day wording at this occurrence only.
+    return (
+      [...evidenceOffsets(source, token)].includes(index) &&
+      !/^(?:에|\s*당)/u.test(after)
+    );
   }
   // Japanese quantities may be followed directly by a verb, without spaces.
-  for (
-    let index = source.indexOf(token);
-    index !== -1;
-    index = source.indexOf(token, index + token.length)
-  ) {
-    if (
-      !/[\d一二三四五六七八九十]/u.test(source[index - 1] ?? '') &&
-      !/^(?:目|毎|ごと|あたり)/u.test(source.slice(index + token.length))
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return (
+    !/[\d一二三四五六七八九十]/u.test(source[index - 1] ?? '') &&
+    !/^(?:目|毎|ごと|あたり)/u.test(after)
+  );
 }
 
 export function isAdviceOnly(text: string): boolean {
   const request = normalizeEvidence(text);
+  const affirmative = request.replace(
+    /(?:수정|변경|삭제|추가|계획)하지\s*(?:마|말[고아])|\b(?:do not|don't|never)\s+(?:create|build|add|move|change|remove|replace|save|draft|plan)\b|(?:追加|変更|削除)しない/gu,
+    '',
+  );
   const action =
-    /만들|짜\s*줘|세워|추가|옮겨|넣어|바꿔|수정|삭제|\b(?:create|build|add|move|change|remove|replace|save|draft)\b|作っ|作成|組ん|追加|移動|変更|削除/u;
+    /만들|짜\s*(?:줘|주세)|세워|계획해|추가|옮겨|넣어|바꿔|수정|삭제|\b(?:create|build|add|move|change|remove|replace|save|draft)\b|(?:^|[.!?]\s*|\bplease\s+|\b(?:can|could|would) you\s+)plan\b|作っ|作成|組ん|立てて|追加|移動|変更|削除/u;
   const advice =
     /추천|가볼\s*만|어디가\s*좋|\b(?:recommend|suggest|best places|what should)\b|おすすめ|教えて/u;
-  return advice.test(request) && !action.test(request);
+  return advice.test(request) && !action.test(affirmative);
 }
 
 let regionLabels: ReadonlyMap<string, readonly string[]> | undefined;
@@ -233,7 +262,8 @@ export function mentionedCountries(text: string, city: string): string[] {
       names.some(
         (name) =>
           normalizeEvidence(name) !== normalizeEvidence(city) &&
-          mentionsEvidence(text, name),
+          mentionsEvidence(text, name) &&
+          !expresslyExcludes(text, name),
       ),
     )
     .map(([code]) => code);
@@ -248,6 +278,48 @@ export function isCountryLabel(code: string, label: string): boolean {
   );
 }
 
+const removalOnly =
+  /만(?:을|를)?\s*(?:삭제|지워|제거|빼)|\b(?:(?:remove|delete|drop)\s+only|only\s+(?:remove|delete|drop))\b|だけ(?:を)?(?:削除|外して)/u;
+const removalProhibited =
+  /삭제하지\s*(?:마|말|않)|지우지\s*(?:마|말)|빼지\s*(?:마|말)|삭제\s*(?:없이|금지)|(?:삭제하|제거하|지우|빼)면\s*안|\b(?:do not|don't|never)\s+(?:remove|delete|drop)\b|\bwithout\s+(?:removing|deleting)\b|削除しない|削除せず/u;
+
+function readRemovalTarget(text: string, name: string) {
+  const token = normalizeEvidence(name);
+  let mentioned = false;
+  let direct = false;
+  let only = false;
+  for (const at of evidenceOffsets(text, token)) {
+    mentioned = true;
+    const before = text.slice(0, at);
+    const after = text.slice(at + token.length);
+    const suffix = after
+      .replace(/^(?:은|는|을|를|도|は|を)\s*/u, '')
+      .trimStart();
+    if (
+      /\b(?:keep|(?:do not|don't|never)\s+(?:remove|delete|drop))\s+(?:the\s+)?$/u.test(
+        before,
+      ) ||
+      /^(?:그대로|유지|보존|건드리지\s*(?:마|말)|(?:삭제|제거|지우|빼)(?:하지|지)\s*(?:마|말|않)|(?:삭제하|제거하|지우|빼)면\s*안|そのまま|残して|削除しない|削除せず)/u.test(
+        suffix,
+      )
+    ) {
+      return { mentioned, direct, only, protected: true };
+    }
+    only ||=
+      /^(?:만(?:을|를)?\s*(?:삭제|지워|제거|빼)|だけ(?:を)?(?:削除|外して))/u.test(
+        suffix,
+      ) ||
+      /\b(?:(?:remove|delete|drop)\s+only|only\s+(?:remove|delete|drop))\s+(?:the\s+)?$/u.test(
+        before,
+      );
+    direct ||=
+      only ||
+      /^(?:삭제|지워|제거|빼\s*줘|빼고|削除|外して)/u.test(suffix) ||
+      /\b(?:remove|delete|drop)\s+(?:the\s+)?$/u.test(before);
+  }
+  return { mentioned, direct, only, protected: false };
+}
+
 export function permitsPlaceRemoval(
   latest: string | undefined,
   previous: string | undefined,
@@ -259,10 +331,12 @@ export function permitsPlaceRemoval(
     return false;
   }
   const text = normalizeEvidence(latest);
+  const target = readRemovalTarget(text, name);
+  const selected = selection && /선택|selected|選択/u.test(text);
   if (
-    /삭제하지\s*마|지우지\s*마|빼지\s*마|삭제하지\s*않|삭제\s*(?:없이|금지)|\b(?:do not|don't|never)\s+(?:remove|delete)\b|\bwithout\s+(?:removing|deleting)\b|削除しない|削除せず/u.test(
-      text,
-    )
+    target.protected ||
+    (removalProhibited.test(text) && !target.direct) ||
+    (removalOnly.test(text) && !target.only && !selected)
   ) {
     return false;
   }
@@ -276,9 +350,9 @@ export function permitsPlaceRemoval(
   }
   const prior = referredUserRequest(latest, previous, 'removal');
   return (
-    mentionsEvidence(latest, name) ||
+    target.mentioned ||
     (replacementRequested && !!prior && mentionsEvidence(prior, name)) ||
-    (selection && /선택|selected|選択/u.test(text)) ||
+    selected ||
     (deletion &&
       /(?:모든|전체)\s*장소|장소를?\s*전부|\ball\s+(?:the\s+)?places\b|すべての場所/u.test(
         text,
@@ -305,7 +379,7 @@ export function explicitDayScope(text: string | undefined) {
       ? japaneseCount(japaneseOnly[1])
       : ['첫', '둘째', '셋째', '넷째'].indexOf(koreanOnly?.[2] ?? '') + 1;
   const firstUnchanged =
-    /첫날(?:은|을)?\s*(?:그대로|유지)|\bkeep\s+(?:the first day|day\s+1)\s+(?:the same|unchanged)\b|初日(?:は|を)?そのまま/u.test(
+    /(?:첫\s*날|(?<!\d)1\s*일차)(?:은|는|을)?\s*(?:그대로|유지)|\bkeep\s+(?:the first day|day\s+1)\s+(?:the same|unchanged)\b|(?:初日|1日目)(?:は|を)?そのまま/u.test(
       latest,
     );
   return { only, firstUnchanged };

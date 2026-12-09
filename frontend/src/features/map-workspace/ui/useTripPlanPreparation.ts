@@ -1,9 +1,8 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
-import {
-  placeAutocompleteRequestSchema,
-  type Trip,
-  type TripCommandPlan,
-  type TripCommandPlanValidationError,
+import type {
+  Trip,
+  TripCommandPlan,
+  TripCommandPlanValidationError,
 } from '@trasolve/shared';
 import { isDebugMode } from '@/shared/config/debugMode';
 import { L } from '@/shared/i18n';
@@ -11,7 +10,10 @@ import {
   prepareTripCommandPlan,
   type PreparedTripCommandPlan,
 } from '../ai-command/TripCommandPlanExecutor';
-import type { TripPlanPlaceChoice } from '../ai-command/TripCommandPlanPlaceLookup';
+import type {
+  TripPlanPlaceAnswer,
+  TripPlanPlaceChoice,
+} from '../ai-command/TripCommandPlanPlaceLookup';
 import type { RequestedDestination } from '../ai-command/TripCommandPlanRequestedDestination';
 import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
 import { normalizeTripCommandPlanError } from '../ai-command/TripCommandPlanError';
@@ -29,7 +31,9 @@ type RequestContext = {
   selectedPlaceIds: readonly string[];
 };
 
-type Choice = TripPlanPlaceChoice & { select: (id: string) => void };
+type Choice = TripPlanPlaceChoice & {
+  select: (answer: TripPlanPlaceAnswer) => void;
+};
 type Preparation = {
   key: object;
   prepared?: PreparedTripCommandPlan;
@@ -67,6 +71,10 @@ export function useTripPlanPreparation(
     () => (currentRequestId ? createTripPlanPlaceRequestScope() : undefined),
     [currentRequestId],
   );
+  const selections = useMemo(
+    () => new Map<string, TripPlanPlaceAnswer>(),
+    [currentRequestId],
+  );
   const key = useMemo(
     () => ({ plan, tripId, editableState, request, requestRejection, attempt }),
     [plan, tripId, editableState, request, requestRejection, attempt],
@@ -93,9 +101,27 @@ export function useTripPlanPreparation(
       !signal.aborted &&
       !!request.requestId &&
       placeRequestIsCurrent(request.requestId);
-    const choosePlace = (offer: TripPlanPlaceChoice) =>
-      new Promise<string>((resolve, reject) => {
-        signal.throwIfAborted();
+    const choosePlace = (offer: TripPlanPlaceChoice) => {
+      signal.throwIfAborted();
+      const selectionKey = JSON.stringify([
+        offer.kind ?? 'place',
+        offer.stepId,
+        offer.name,
+        offer.refinement?.query,
+      ]);
+      const isValid = (value: TripPlanPlaceAnswer) => {
+        if (offer.kind === 'refine') {
+          return typeof value === 'string' && offer.refinement.canSearch(value);
+        }
+        return typeof value === 'string'
+          ? offer.candidates.some((candidate) => candidate.id === value)
+          : !!offer.refinement?.canSearch(value.query);
+      };
+      const previous = selections.get(selectionKey);
+      if (current() && previous !== undefined && isValid(previous)) {
+        return Promise.resolve(previous);
+      }
+      return new Promise<TripPlanPlaceAnswer>((resolve, reject) => {
         const onAbort = () => reject(signal.reason);
         signal.addEventListener('abort', onAbort, { once: true });
         let settled = false;
@@ -103,25 +129,20 @@ export function useTripPlanPreparation(
           key,
           choice: {
             ...offer,
-            select(id) {
-              if (
-                settled ||
-                !current() ||
-                (offer.kind === 'refine'
-                  ? !placeAutocompleteRequestSchema.shape.input.safeParse(id)
-                      .success
-                  : !offer.candidates.some((candidate) => candidate.id === id))
-              ) {
+            select(answer) {
+              if (settled || !current() || !isValid(answer)) {
                 return;
               }
               settled = true;
+              selections.set(selectionKey, answer);
               signal.removeEventListener('abort', onAbort);
               setState((latest) => (latest?.key === key ? undefined : latest));
-              resolve(id);
+              resolve(answer);
             },
           },
         });
       });
+    };
     // A superseded render must release its action before it can start a lookup.
     const start = window.requestAnimationFrame(() => {
       void prepareTripCommandPlan(plan, snapshot, {
@@ -158,7 +179,15 @@ export function useTripPlanPreparation(
       window.cancelAnimationFrame(start);
       abort.abort();
     };
-  }, [key, placeRequestIsCurrent, plan, request, requestRejection, scope]);
+  }, [
+    key,
+    placeRequestIsCurrent,
+    plan,
+    request,
+    requestRejection,
+    scope,
+    selections,
+  ]);
 
   if (requestRejection) {
     return {

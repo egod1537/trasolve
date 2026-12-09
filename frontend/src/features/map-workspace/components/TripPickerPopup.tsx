@@ -180,6 +180,18 @@ export function TripPickerPopup({
           >
             <span>{L('trip:tripPickerPopup.text.createNewTrip')}</span>
           </Button>
+          {exampleTripId && tutorial && !tutorial.active && (
+            <Button
+              className="trip-map-picker-action"
+              disabled={busy || tutorial.loading}
+              startIcon={<BookIcon />}
+              onClick={tutorial.restart}
+            >
+              {tutorial.progress.status === 'not-started'
+                ? L('common:hero.text.gettingStarted')
+                : L('common:tutorial.action.restart')}
+            </Button>
+          )}
           {debugMode && (
             <>
               <Button

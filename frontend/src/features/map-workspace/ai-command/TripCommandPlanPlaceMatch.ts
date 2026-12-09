@@ -10,6 +10,18 @@ const normalizePlaceText = (value: string): string =>
     .replace(/[\p{P}\p{Z}\s]+/gu, ' ')
     .trim();
 
+export function normalizePlaceSearchQuery(value: string): string {
+  return value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
+}
+
+export function matchesPlaceIdentity(
+  place: PlaceDetails,
+  requestedId: string,
+): boolean {
+  const label = place.name.trim();
+  return place.id === requestedId && !!label && label !== requestedId;
+}
+
 export const normalizePlaceLabel = (value: string): string =>
   normalizePlaceText(value).split(' ').sort().join(' ');
 
@@ -40,22 +52,40 @@ export type VerifiedDestination = {
   readonly countryCode: string;
   readonly kind: 'city' | 'region';
   readonly names: readonly string[];
+  readonly regionNames: readonly string[];
 };
 
-/** A structured region match is positive evidence. Formatted addresses need not repeat it. */
-export function matchesDestination(
+type DestinationFit = 'confirmed' | 'review' | 'outside';
+
+export function destinationFit(
   place: PlaceDetails,
   destination: VerifiedDestination,
-): boolean {
-  return (
-    place.countryCode === destination.countryCode &&
-    (place.regions?.some(
-      ({ kind, names }) =>
-        kind === destination.kind &&
-        names.some((name) => matchesRegionLabel(name, destination)),
-    ) ??
-      false)
+): DestinationFit {
+  if (place.countryCode && place.countryCode !== destination.countryCode) {
+    return 'outside';
+  }
+
+  // Labels can disagree even when they are in the same script. An
+  // administrative label helps confirm a match but cannot prove a conflict.
+  const expectedRegion = destination.regionNames
+    .map((name) => normalizeAdministrativeRegionLabel(name, 'region'))
+    .filter(Boolean);
+  const actualRegion = (place.regions ?? [])
+    .filter(({ kind }) => kind === 'region')
+    .flatMap(({ names }) => names)
+    .map((name) => normalizeAdministrativeRegionLabel(name, 'region'))
+    .filter(Boolean);
+  const sameRegion = expectedRegion.some((name) => actualRegion.includes(name));
+  const sameScope = place.regions?.some(
+    ({ kind, names }) =>
+      kind === destination.kind &&
+      names.some((name) => matchesRegionLabel(name, destination)),
   );
+  return place.countryCode &&
+    sameScope &&
+    (!expectedRegion.length || !actualRegion.length || sameRegion)
+    ? 'confirmed'
+    : 'review';
 }
 
 function matchesRegionLabel(

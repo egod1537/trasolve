@@ -325,6 +325,23 @@ export class Places {
             '장소를 찾을 수 없습니다.',
           );
         }
+        if (response.status === 408 || response.status === 504) {
+          throw this.timeout();
+        }
+        if (response.status === 429) {
+          throw new ApiError(
+            429,
+            'PLACES_RATE_LIMITED',
+            'Google 장소 조회 요청이 제한됐습니다.',
+          );
+        }
+        if (response.status === 401 || response.status === 403) {
+          throw new ApiError(
+            502,
+            'PLACES_PROVIDER_DENIED',
+            'Google 장소 조회 권한을 확인해 주세요.',
+          );
+        }
         throw new ApiError(
           502,
           'PLACES_UNAVAILABLE',
@@ -348,15 +365,11 @@ export class Places {
         throw cause;
       }
       if (signal.aborted) {
-        throw new ApiError(
-          504,
-          'PLACES_TIMEOUT',
-          '장소 조회 시간이 초과됐습니다.',
-        );
+        throw this.timeout();
       }
       throw new ApiError(
         502,
-        'PLACES_UNAVAILABLE',
+        'PLACES_NETWORK_ERROR',
         'Google 장소 서버에 연결할 수 없습니다.',
       );
     }
@@ -420,8 +433,16 @@ export class Places {
   private invalidResponse() {
     return new ApiError(
       502,
-      'PLACES_UNAVAILABLE',
+      'PLACES_INVALID_RESPONSE',
       'Google 장소 응답 형식이 올바르지 않습니다.',
+    );
+  }
+
+  private timeout() {
+    return new ApiError(
+      504,
+      'PLACES_TIMEOUT',
+      '장소 조회 시간이 초과됐습니다.',
     );
   }
 

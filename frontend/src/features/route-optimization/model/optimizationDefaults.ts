@@ -1,4 +1,5 @@
 import type { TripDay } from '@trasolve/shared';
+import { isTenMinuteClock } from './optimizationClock';
 import {
   getRouteOptimizationTravelMode,
   type RouteOptimizationRequestOptions,
@@ -10,11 +11,16 @@ export function createDayOptimizationSettings(
   const orderedPlaces = [...day.places].sort(
     (left, right) => left.order - right.order,
   );
+  const firstPlace = orderedPlaces[0];
+  const startTime =
+    firstPlace?.time && isTenMinuteClock(firstPlace.time)
+      ? firstPlace.time
+      : null;
   return {
-    selectedStartPlaceId: orderedPlaces[0]?.id ?? '',
+    selectedStartPlaceId: firstPlace?.id ?? '',
     selectedEndPlaceId: orderedPlaces.at(-1)?.id ?? '',
-    startPolicy: 'earliest',
-    startTime: null,
+    startPolicy: startTime ? 'fixed' : 'earliest',
+    startTime,
     travelMode: getRouteOptimizationTravelMode(day),
     visitPolicy: 'all-required',
     placePreferences: {},

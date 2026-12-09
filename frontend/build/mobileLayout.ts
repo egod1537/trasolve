@@ -1,5 +1,5 @@
 import type { AtRule, Plugin } from 'postcss';
-import { MOBILE_LAYOUT_PREVIEW_WIDTH } from '../src/shared/config/mobileLayout';
+import { MOBILE_LAYOUT_PREVIEW_WIDTH } from '../src/shared/config/mobileLayout.ts';
 
 const widthCondition = /\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)px\s*\)/g;
 

@@ -1,32 +1,29 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { NL, useL } from '@/shared/i18n';
 import { Button } from '@/shared/ui/Button';
 import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFingerprint';
 import { executePreparedTripCommandPlan } from '../ai-command/TripCommandPlanExecutor';
-import { parseTripCommandPlanText } from '../ai-command/TripCommandPlanParser';
+import { canRetryTripPlanLookup } from '../ai-command/TripCommandPlanError';
+import type { TripCommandPlanParseResult } from '../ai-command/TripCommandPlanParser';
+import type { TripPlanPlaceAnswer } from '../ai-command/TripCommandPlanPlaceLookup';
 import {
   createTripPlanRecoveryReceipt,
   type TripPlanRecoveryReceipt,
 } from '../ai-command/tripPlanRecoveryReceipt';
 import { useTripState, useTripEditController } from '../hooks/useTrip';
 import { TripPlanChanges } from './TripPlanChanges';
+import { TripPlanPlaceChoices } from './TripPlanPlaceChoices';
 import { useTripPlanPreparation } from './useTripPlanPreparation';
 
 export function TripPlanAction({
-  content,
+  parsed,
   requestContext,
   recordRecoveryReceipt,
   placeRequestIsCurrent,
   onApplied,
   onCancel,
 }: {
-  content: string;
+  parsed: TripCommandPlanParseResult;
   requestContext: string | undefined;
   placeRequestIsCurrent: (requestId: string) => boolean;
   recordRecoveryReceipt: (receipt: TripPlanRecoveryReceipt | null) => void;
@@ -36,11 +33,11 @@ export function TripPlanAction({
   const L = useL();
   const { trip, status, error: saveError } = useTripState();
   const controller = useTripEditController();
-  const parsed = useMemo(() => parseTripCommandPlanText(content), [content]);
   const [preparationAttempt, setPreparationAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [awaitingRecovery, setAwaitingRecovery] = useState(false);
   const applyingRef = useRef(false);
+  const planRef = useRef<HTMLDivElement>(null);
   const [executionError, setExecutionError] = useState<string | null>(null);
   // Owned by the controller so it survives card close/reopen and re-renders.
   const unconfirmed =
@@ -66,6 +63,14 @@ export function TripPlanAction({
     preparationAttempt,
   );
   const choice = preparation?.choice;
+  const choosePlace = (answer: TripPlanPlaceAnswer) => {
+    const region = planRef.current;
+    if (region?.contains(document.activeElement)) {
+      // Keep keyboard navigation in the plan when its selected control unmounts.
+      region.focus({ preventScroll: true });
+    }
+    choice?.select(answer);
+  };
   const prepared = unconfirmed ? null : preparation?.prepared;
   const parseError = !parsed.success
     ? parsed.error.kind === 'unsupported_operation'
@@ -77,6 +82,7 @@ export function TripPlanAction({
         )
     : undefined;
   const error = executionError ?? parseError ?? preparation?.error?.message;
+  const preparing = !unconfirmed && !prepared && !error && !choice;
   const failedOperation =
     parsed.success && preparation?.error?.stepId
       ? parsed.plan.operations.find(
@@ -152,61 +158,38 @@ export function TripPlanAction({
   };
   return (
     <div
+      ref={planRef}
       className="trip-ai-plan"
-      aria-busy={busy || (!prepared && !error && !choice)}
+      tabIndex={-1}
+      aria-busy={busy || preparing}
     >
-      {!prepared && !error && !busy && !choice && (
+      {preparing && !busy && (
         <p role="status">{L('common:routes.loadingLabel.pageLoading')}</p>
       )}
-      {choice?.kind === 'refine' && (
-        <fieldset className="trip-ai-place-choices">
-          <legend>
-            {L('place:mapSearchToolbar.description.noSearchResults')}
-          </legend>
-          <p>{choice.name}</p>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              choice.select(
-                String(new FormData(event.currentTarget).get('query') ?? ''),
-              );
-            }}
-          >
-            <input
-              name="query"
-              aria-label={L('place:mapSearchToolbar.ariaLabel.searchPlace')}
-              defaultValue={choice.query}
-              minLength={2}
-              maxLength={1024}
-              required
-            />
-            <Button type="submit">
-              {L('place:mapSearchToolbar.ariaLabel.search')}
-            </Button>
-          </form>
-        </fieldset>
-      )}
-      {choice && choice.kind !== 'refine' && (
-        <fieldset className="trip-ai-place-choices">
-          <legend>{L('common:action.select')}</legend>
-          <p>{choice.name}</p>
-          <ul>
-            {choice.candidates.map((candidate) => (
-              <li key={candidate.id}>
-                <button
-                  type="button"
-                  onClick={() => choice.select(candidate.id)}
-                >
-                  {candidate.name}
-                  {candidate.address && <small>{candidate.address}</small>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </fieldset>
+      {choice && (
+        <TripPlanPlaceChoices
+          key={`${choice.stepId}:${choice.kind ?? 'place'}`}
+          choice={choice}
+          onSelect={choosePlace}
+        />
       )}
       {preparation?.error?.code === 'place_lookup_limit' && (
         <code>{NL('PLACE_LOOKUP_LIMIT')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_rate_limited' && (
+        <code>{NL('PLACES_RATE_LIMITED')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_timeout' && (
+        <code>{NL('PLACES_TIMEOUT')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_network_error' && (
+        <code>{NL('PLACES_NETWORK_ERROR')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_provider_denied' && (
+        <code>{NL('PLACES_PROVIDER_DENIED')}</code>
+      )}
+      {preparation?.error?.code === 'lookup_invalid_response' && (
+        <code>{NL('PLACES_INVALID_RESPONSE')}</code>
       )}
       {preparation?.error?.code === 'stale_plan' && (
         <code>{NL('STALE_PLAN')}</code>
@@ -234,7 +217,14 @@ export function TripPlanAction({
         </div>
       )}
       <div className="trip-plan-actions">
-        {!unconfirmed && preparation?.error?.code === 'lookup_unavailable' && (
+        <Button
+          variant="ghost"
+          disabled={busy || awaitingRecovery}
+          onClick={onCancel}
+        >
+          {L('common:action.cancel')}
+        </Button>
+        {!unconfirmed && canRetryTripPlanLookup(preparation?.error) && (
           <Button
             disabled={busy || status !== 'ready'}
             onClick={() => {
@@ -244,16 +234,15 @@ export function TripPlanAction({
             {L('common:action.retry')}
           </Button>
         )}
-        <Button
-          variant="primary"
-          disabled={busy || !prepared || !!stale || status !== 'ready'}
-          onClick={() => void apply()}
-        >
-          {L('common:action.apply')}
-        </Button>
-        <Button disabled={busy || awaitingRecovery} onClick={onCancel}>
-          {L('common:action.cancel')}
-        </Button>
+        {prepared && (
+          <Button
+            variant="primary"
+            disabled={busy || !!stale || status !== 'ready'}
+            onClick={() => void apply()}
+          >
+            {L('common:action.apply')}
+          </Button>
+        )}
       </div>
     </div>
   );

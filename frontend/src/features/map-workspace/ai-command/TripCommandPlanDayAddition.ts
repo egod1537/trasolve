@@ -45,6 +45,9 @@ export function readDayAdditions(text: string): DayAddition[] {
   const korean = text.matchAll(
     /(?:(?<word>하루|이틀|사흘|나흘|닷새|엿새|이레|여드레|아흐레|열흘)|(?<count>\d+)\s*일(?!차)|(?<ordinal>\d+)\s*일차|Day\s*(?<day>\d+)|(?:새(?:로운)?|빈)\s*(?:일차|날|레이어)(?:\s*(?:하나|한\s*개|1\s*개))?|일차\s*(?:하나|한\s*개|1\s*개))\s*(?:만(?:을|를)?|을|를)?\s*(?:(?:더|새로)\s*)?(?:추가|늘려|만들)(?!하지|면\s*안|지\s*(?:마|말|않))/giu,
   );
+  const namedKoreanLayer = text.matchAll(
+    /(?<![\p{L}\p{N}])새(?:로운)?\s*레이어(?:의)?\s*이름(?:은|을)\s+[^,，;.!?\n]+?(?:으)?로\s*하고(?=[\s,，]|$)/gu,
+  );
   const english = text.matchAll(
     /(?:^|[.!?;\n]\s*)(?:please\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?(?:add|append|insert)\s+(?:(?:just|only|exactly)\s+)?(?:day\s+(\d+)\b|(\d+|a|an|another|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:empty|blank|extra|more|new)\s+)*days?\b)/giu,
   );
@@ -57,6 +60,7 @@ export function readDayAdditions(text: string): DayAddition[] {
       const added = word ? koreanCounts.indexOf(word) + 1 : Number(count ?? 1);
       return addition(match, added, ordinal ?? day);
     }),
+    ...Array.from(namedKoreanLayer, (match) => addition(match, 1)),
     ...Array.from(english, (match) =>
       addition(match, englishCount(match[2]), match[1]),
     ),
@@ -91,7 +95,11 @@ export function englishCount(value: string | undefined): number {
   if (/^\d+$/u.test(value)) {
     return Number(value);
   }
-  const index = englishCounts.indexOf(value.toLowerCase());
+  const word = value.toLowerCase();
+  if (word === 'zero') {
+    return 0;
+  }
+  const index = englishCounts.indexOf(word);
   return index < 0 ? NaN : index + 1;
 }
 

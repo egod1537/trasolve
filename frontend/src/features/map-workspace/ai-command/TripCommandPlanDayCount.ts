@@ -8,12 +8,12 @@ import { L } from '@/shared/i18n';
 import { readDayAdditions } from './TripCommandPlanDayAddition';
 import {
   isValidItineraryDuration,
-  koreanItineraryDuration,
+  readKoreanItineraryDuration,
   readLocalizedItineraryRequest,
 } from './TripCommandPlanItineraryRequest';
 import { TripCommandPlanError } from './TripCommandPlanError';
 import {
-  hasGroundedDuration,
+  conflictsWithDuration,
   isAdviceOnly,
 } from './TripCommandPlanIntentEvidence';
 import {
@@ -42,7 +42,7 @@ export function classifyTripDayIntent(request: string | undefined): DayIntent {
   const context = add
     ? `${text.slice(0, add.offset)} ${text.slice(add.offset + add.phrase.length)}`
     : text;
-  const duration = koreanItineraryDuration.exec(context);
+  const duration = readKoreanItineraryDuration(context);
   const localized = readLocalizedItineraryRequest(text);
   const total = localized?.days ?? (duration ? Number(duration[2]) : undefined);
   const nights =
@@ -94,31 +94,21 @@ export function validateRequestedTripDayTotal(
   trip: Trip,
   userRequest: string | undefined,
   onDiagnostic?: TripPlanDiagnosticSink,
-  previousUserRequest?: string,
 ): void {
-  const detected = classifyTripDayIntent(userRequest);
   const semantic = plan.intent;
-  if (userRequest && isAdviceOnly(userRequest)) {
-    throw intentConflict();
-  }
+  const requested = classifyTripDayIntent(userRequest);
   if (
-    semantic &&
-    (!hasGroundedDuration(semantic, userRequest ?? '', previousUserRequest) ||
-      (detected.kind === 'TOTAL_PLAN' &&
-        (semantic.kind !== 'itinerary' || semantic.days !== detected.total)) ||
-      (detected.kind === 'INCREMENTAL_ADD' &&
-        (semantic.kind !== 'extend' || semantic.days !== detected.added)) ||
-      (semantic.kind === 'extend' &&
-        detected.kind === 'DAY_CONTENT_EDIT' &&
-        !/추가|연장|늘려|\b(?:extra|longer|add|extend)\b|追加|延長|増や/i.test(
-          userRequest ?? '',
-        )))
+    userRequest &&
+    (isAdviceOnly(userRequest) ||
+      (semantic && conflictsWithDuration(semantic, userRequest)))
   ) {
     throw intentConflict();
   }
+  // Preserve ordinal and existing-duration constraints from explicit additions.
   const intent: DayIntent =
-    detected.kind !== 'DAY_CONTENT_EDIT' || !semantic
-      ? detected
+    !semantic ||
+    (semantic.kind === 'extend' && requested.kind === 'INCREMENTAL_ADD')
+      ? requested
       : semantic.kind === 'itinerary'
         ? { kind: 'TOTAL_PLAN', total: semantic.days }
         : { kind: 'INCREMENTAL_ADD', added: semantic.days };

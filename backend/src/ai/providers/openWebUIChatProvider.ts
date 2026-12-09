@@ -105,6 +105,7 @@ export class OpenWebUIChatProvider implements ChatProvider {
         messages: request.messages,
         webSearch,
         maxOutputTokens: request.maxOutputTokens,
+        allowLongTripPlan: request.tools?.includes('propose_trip_command_plan'),
       },
       options,
     );

@@ -1,5 +1,6 @@
 import {
   API_ROUTES,
+  apiErrorSchema,
   getGoogleMapsLocale,
   placeAutocompleteRequestSchema,
   placeAutocompleteResponseSchema,
@@ -17,12 +18,25 @@ import { createRequestCoalescer } from './inflightRequests';
 const placeDetailsRequests = createRequestCoalescer<PlaceDetails>();
 
 export class PlacesHttpError extends Error {
-  public constructor(public readonly status: number) {
+  public constructor(
+    public readonly status: number,
+    public readonly code?: string,
+  ) {
     super(L('errors:places.error.placeLookupFailedHttp', { status }));
   }
 }
 
-export class PlacesTransportError extends Error {}
+export class PlacesTransportError extends Error {
+  public constructor(public readonly timedOut: boolean) {
+    super(
+      timedOut
+        ? L('place:googlePlaceCard.description.failedLoadLocationInformation')
+        : L(
+            'common:landingPage.healthLabels.text.serviceApiConnectionNotPossible',
+          ),
+    );
+  }
+}
 
 export class PlacesResponseError extends Error {
   public constructor(
@@ -51,8 +65,10 @@ async function requestPlaces(
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   }).catch(rethrowPlacesTransportError);
   if (!response.ok) {
-    throwIfExternalApiDisabled(await response.json().catch(() => null));
-    throw new PlacesHttpError(response.status);
+    const body: unknown = await response.json().catch(() => null);
+    throwIfExternalApiDisabled(body);
+    const parsed = apiErrorSchema.safeParse(body);
+    throw new PlacesHttpError(response.status, parsed.data?.error.code);
   }
   try {
     return await response.json();
@@ -68,15 +84,10 @@ async function requestPlaces(
 }
 
 function rethrowPlacesTransportError(cause: unknown): never {
-  if (
-    cause instanceof TypeError ||
-    (cause instanceof DOMException && cause.name === 'TimeoutError')
-  ) {
-    throw new PlacesTransportError(
-      L(
-        'map:tripCommandPlanPlaceLookup.error.privilegedLocationInformationCouldNotBe',
-      ),
-    );
+  const timedOut =
+    cause instanceof DOMException && cause.name === 'TimeoutError';
+  if (cause instanceof TypeError || timedOut) {
+    throw new PlacesTransportError(timedOut);
   }
   throw cause;
 }
