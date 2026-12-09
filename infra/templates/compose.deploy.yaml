@@ -89,6 +89,7 @@ services:
       context: ${JJS_WORKTREE}
       dockerfile: infra/docker/frontend.Dockerfile
       args:
+        VITE_FORCE_DEMO_QUERY: ${JJS_DEMO_QUERY_ENABLED:-false}
         VITE_EXTERNAL_API_MODE: ${VITE_EXTERNAL_API_MODE:-enabled}
         VITE_GOOGLE_MAPS_API_KEY: ${JJS_GOOGLE_MAPS_API_KEY:?set JJS_GOOGLE_MAPS_API_KEY}
         VITE_GOOGLE_MAPS_MAP_ID: ${JJS_GOOGLE_MAPS_MAP_ID:-DEMO_MAP_ID}

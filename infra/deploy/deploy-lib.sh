@@ -267,7 +267,7 @@ write_compose_env() {
   local debug_guest_auth="$6"
   local hostname="$7" database="$8"
   local demo_query_enabled=false
-  if [[ "$branch" == impl ]]; then
+  if [[ "$branch" == demo ]]; then
     demo_query_enabled=true
   fi
   {

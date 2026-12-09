@@ -1,5 +1,19 @@
 const DEMO_QUERY_KEY = 'demo';
 
+export function applyDeploymentDemoQuery(): void {
+  if (import.meta.env.VITE_FORCE_DEMO_QUERY !== 'true') {
+    return;
+  }
+  const url = new URL(window.location.href);
+  const values = url.searchParams.getAll(DEMO_QUERY_KEY);
+  if (values.length === 1 && values[0] === '1') {
+    return;
+  }
+  // The backend also checks the page URL in the request's Referer header.
+  url.searchParams.set(DEMO_QUERY_KEY, '1');
+  window.history.replaceState(window.history.state, '', url);
+}
+
 export function isDemoModeRequested(search = window.location.search): boolean {
   return readDemoRequest(search) !== null;
 }

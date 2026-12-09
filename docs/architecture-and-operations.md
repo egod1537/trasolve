@@ -510,6 +510,7 @@ redirect URI에도 production 및 사용할 preview hostname을 각각 정확히
 
 preview 배포의 랜딩 URL에 `?debug=1`을 붙이면 Google OAuth 대신 branch별 debug guest로
 진입할 수 있습니다. production build에서는 같은 query flag를 무시합니다.
+`demo` 배포는 데모 세션을 활성화하고 앱 시작 시 URL에 `demo=1`을 적용합니다.
 
 배포 순서:
 

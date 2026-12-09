@@ -1,7 +1,11 @@
 export { fetchCurrentUser, loginAsDebugGuest, logout } from './api/auth';
 export { consumeGoogleOAuthResult, startGoogleOAuth } from './api/googleOAuth';
 export { isDebugGuestMode } from './model/debugGuestMode';
-export { isDemoModeRequested, withDemoRequest } from './model/demoRequest';
+export {
+  applyDeploymentDemoQuery,
+  isDemoModeRequested,
+  withDemoRequest,
+} from './model/demoRequest';
 export { useCurrentUser, type CurrentUserState } from './model/useCurrentUser';
 export { useDemoMapEntry } from './model/useDemoMapEntry';
 export { MapUserControls } from './ui/MapUserControls';
