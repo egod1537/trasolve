@@ -6,9 +6,9 @@ import {
 } from '@trasolve/shared';
 import { PlacesResponseError } from '@/shared/api/places';
 import { L } from '@/shared/i18n';
+import { intentConflict } from './TripCommandPlanDayCount';
 import {
   reportTripPlanDiagnostic,
-  type TripPlanDiagnostic,
   type TripPlanDiagnosticSink,
 } from './TripCommandPlanDiagnostics';
 import {
@@ -17,45 +17,41 @@ import {
   classifyTripPlanLookupError,
 } from './TripCommandPlanError';
 import {
+  expresslyExcludes,
   mentionsEvidence,
   referredUserRequest,
 } from './TripCommandPlanIntentEvidence';
 import {
   destinationFit,
-  matchesPlaceLocality,
-  matchesPlaceName,
+  matchesPlaceIdentity,
+  normalizePlaceSearchQuery,
   requestedAddressWords,
-  matchesPlaceAddress,
   type VerifiedDestination,
 } from './TripCommandPlanPlaceMatch';
+import type { TripPlanPlaceRequests } from './TripCommandPlanPlaceRequests';
 import {
-  readPlaceCandidateDetails,
-  type TripPlanPlaceRequests,
-} from './TripCommandPlanPlaceRequests';
+  inspectPlaceSearch,
+  invalidPlaceIdentity,
+  type PlaceSearch,
+  type PlaceSearchResult,
+  type SearchAttempt,
+} from './TripCommandPlanPlaceSearch';
 
-type PlaceSearch = Extract<TripCommandPlanAddPlaceSource, { kind: 'search' }>;
-type Report = (event: TripPlanDiagnostic) => void;
-type SearchAttempt = 1 | 2 | 3;
-type Candidate = {
-  place: PlaceDetails;
-  nameMatches: boolean;
-  needsConfirmation: boolean;
-};
-type PlaceSearchResult = {
-  matches: Candidate[];
-  failure?: TripCommandPlanError;
-};
+type PlaceRefinement = Readonly<{
+  query: string;
+  canSearch: (query: string) => boolean;
+}>;
 
 export type TripPlanPlaceChoice = Readonly<
   {
     stepId: TripCommandPlanStepId;
     name: string;
   } & (
-    | { kind: 'refine'; query: string }
+    | { kind: 'refine'; refinement: PlaceRefinement }
     | {
         kind?: 'destination';
         candidates: readonly Pick<PlaceDetails, 'id' | 'name' | 'address'>[];
-        refineQuery?: string;
+        refinement?: PlaceRefinement;
       }
   )
 >;
@@ -77,7 +73,7 @@ export async function lookupTripCommandPlanPlace(
   stepId: TripCommandPlanStepId,
   resolution: TripPlanPlaceResolution,
 ): Promise<PlaceDetails> {
-  const report: Report = (event) =>
+  const report: TripPlanDiagnosticSink = (event) =>
     reportTripPlanDiagnostic(resolution.onDiagnostic, {
       ...event,
       hasName: source.kind === 'search',
@@ -93,8 +89,11 @@ export async function lookupTripCommandPlanPlace(
       source.placeId,
       destination?.languageCode,
     );
-    if (place.id !== source.placeId || !hasPlaceLabel(place)) {
+    if (!matchesPlaceIdentity(place, source.placeId)) {
       throw invalidPlaceIdentity(report);
+    }
+    if (expresslyExcludes(resolution.userRequest ?? '', place.name)) {
+      throw intentConflict();
     }
     const fit = destination ? destinationFit(place, destination) : 'confirmed';
     if (fit === 'outside') {
@@ -144,11 +143,14 @@ async function resolvePlaceSearch(
   source: PlaceSearch,
   stepId: TripCommandPlanStepId,
   resolution: TripPlanPlaceResolution,
-  report: Report,
+  report: TripPlanDiagnosticSink,
 ): Promise<PlaceDetails> {
   const { destination, choosePlace, signal, userRequest, previousUserRequest } =
     resolution;
   const current = userRequest ?? '';
+  if (expresslyExcludes(current, source.name)) {
+    throw intentConflict();
+  }
   const prior =
     referredUserRequest(current, previousUserRequest, 'destination') ?? '';
   const locality =
@@ -168,40 +170,62 @@ async function resolvePlaceSearch(
       address,
       report,
     );
-  const searched = new Set([queryKey(source.query)]);
+  const searched = new Set([normalizePlaceSearchQuery(source.query)]);
   let { matches, failure } = await find(source.query, 1);
-  if (!matches.length && !canRetryTripPlanLookup(failure)) {
+  if (
+    !matches.some(({ nameMatches }) => nameMatches) &&
+    !canRetryTripPlanLookup(failure)
+  ) {
     const label = destination?.requestedLabel ?? source.locality;
-    const alternate =
-      label &&
-      [`${source.name} ${label}`, `${label} ${source.name}`].find(
-        (query) =>
-          !searched.has(queryKey(query)) &&
-          placeAutocompleteRequestSchema.shape.input.safeParse(query).success,
-      );
+    const alternatives = label
+      ? [`${source.name} ${label}`, `${label} ${source.name}`, source.name]
+      : [source.name];
+    const alternate = alternatives.find(
+      (query) =>
+        !searched.has(normalizePlaceSearchQuery(query)) &&
+        placeAutocompleteRequestSchema.shape.input.safeParse(query).success,
+    );
     if (alternate) {
-      searched.add(queryKey(alternate));
+      searched.add(normalizePlaceSearchQuery(alternate));
       const result = await find(alternate, 2);
-      matches = result.matches;
+      if (
+        result.matches.some(({ nameMatches }) => nameMatches) ||
+        !matches.length
+      ) {
+        matches = result.matches;
+      }
       failure = result.failure ?? failure;
     }
   }
   const refined =
     !matches.length && !!choosePlace && !canRetryTripPlanLookup(failure);
+  const refinement: PlaceRefinement = {
+    query: source.query,
+    canSearch: (query) =>
+      placeAutocompleteRequestSchema.shape.input.safeParse(query).success &&
+      !searched.has(normalizePlaceSearchQuery(query)),
+  };
+  const search = (input: TripPlanPlaceAnswer) =>
+    typeof input === 'string' && refinement.canSearch(input)
+      ? find(input.trim(), 3)
+      : undefined;
   if (refined) {
     const reply = await choosePlace({
       kind: 'refine',
       stepId,
       name: source.name,
-      query: source.query,
+      refinement,
     });
     signal?.throwIfAborted();
-    const query = placeAutocompleteRequestSchema.shape.input.safeParse(reply);
-    if (query.success && !searched.has(queryKey(query.data))) {
-      const result = await find(query.data, 3);
+    const result = await search(reply);
+    if (result) {
       matches = result.matches;
       failure = result.failure ?? failure;
     }
+  }
+  const exact = matches.filter(({ nameMatches }) => nameMatches);
+  if (exact.length) {
+    matches = exact;
   }
   const automatic =
     !refined &&
@@ -230,11 +254,7 @@ async function resolvePlaceSearch(
     !refined &&
       !canRetryTripPlanLookup(failure) &&
       !matches.some((match) => match.nameMatches)
-      ? {
-          query: source.query,
-          search: (query) =>
-            !searched.has(queryKey(query)) ? find(query, 3) : undefined,
-        }
+      ? { ...refinement, search }
       : undefined,
   );
 }
@@ -244,9 +264,8 @@ async function chooseVerifiedPlace(
   name: string,
   stepId: TripCommandPlanStepId,
   resolution: TripPlanPlaceResolution,
-  report: Report,
-  refine?: {
-    query: string;
+  report: TripPlanDiagnosticSink,
+  refinement?: PlaceRefinement & {
     search: (query: string) => Promise<PlaceSearchResult> | undefined;
   },
 ): Promise<PlaceDetails> {
@@ -254,14 +273,11 @@ async function chooseVerifiedPlace(
     stepId,
     name,
     candidates: places.map(({ id, name, address }) => ({ id, name, address })),
-    ...(refine && { refineQuery: refine.query }),
+    ...(refinement && { refinement }),
   });
   resolution.signal?.throwIfAborted();
-  if (refine && typeof answer === 'object') {
-    const input = placeAutocompleteRequestSchema.shape.input.safeParse(
-      answer.query,
-    );
-    const result = input.success ? await refine.search(input.data) : undefined;
+  if (refinement && typeof answer === 'object') {
+    const result = await refinement.search(answer.query);
     resolution.signal?.throwIfAborted();
     if (!result?.matches.length) {
       throw result?.failure ?? missingPlace(stepId);
@@ -289,118 +305,6 @@ async function chooseVerifiedPlace(
     matchCount: 1,
   });
   return selected;
-}
-
-function queryKey(value: string): string {
-  return value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
-}
-
-async function inspectPlaceSearch(
-  source: PlaceSearch,
-  { requests, destination, signal }: TripPlanPlaceResolution,
-  query: string,
-  searchAttempt: SearchAttempt,
-  locality: string | undefined,
-  address: readonly string[],
-  report: Report,
-): Promise<PlaceSearchResult> {
-  const { suggestions } = await requests.search(
-    query,
-    destination?.countryCode ?? source.countryCode,
-  );
-  const candidates = [
-    ...new Map(suggestions.map((item) => [item.placeId, item])).values(),
-  ];
-  if (candidates.length > 5) {
-    report({
-      stage: 'place',
-      outcome: 'rejected',
-      reason: 'place_candidate_limit',
-    });
-    throw new TripCommandPlanError(
-      'ambiguous_target',
-      L('map:tripCommandPlanPlaceLookup.error.thereWasNoSingleSearchResult'),
-    );
-  }
-  const matches: Candidate[] = [];
-  let regionMatchCount = 0;
-  let failure: TripCommandPlanError | undefined;
-  for (const candidate of candidates) {
-    signal?.throwIfAborted();
-    const result = await readPlaceCandidateDetails(
-      requests,
-      candidate.placeId,
-      destination?.languageCode,
-    );
-    if ('error' in result) {
-      if (!canRetryTripPlanLookup(failure)) {
-        failure = result.error;
-      }
-      report({
-        stage: 'place',
-        outcome: 'pending',
-        reason: 'lookup_request_failed',
-      });
-      continue;
-    }
-    const { place } = result;
-    if (place.id !== candidate.placeId || !hasPlaceLabel(place)) {
-      const invalid = invalidPlaceIdentity(report);
-      failure ??= invalid;
-      continue;
-    }
-    const fit = destination ? destinationFit(place, destination) : 'confirmed';
-    if (
-      (source.countryCode &&
-        place.countryCode &&
-        source.countryCode !== place.countryCode) ||
-      fit === 'outside'
-    ) {
-      continue;
-    }
-    regionMatchCount++;
-    if (matchesPlaceAddress(place, address)) {
-      matches.push({
-        place,
-        nameMatches: matchesPlaceName(place.name, source.name),
-        needsConfirmation:
-          fit === 'review' ||
-          (!!source.countryCode && !place.countryCode) ||
-          (!!locality && !matchesPlaceLocality(place, locality, destination)),
-      });
-    }
-  }
-  report({
-    stage: 'place',
-    outcome: 'pending',
-    reason: candidates.length
-      ? 'place_search_candidates'
-      : 'place_autocomplete_empty',
-    searchAttempt,
-    autocompleteCount: suggestions.length,
-    candidateCount: candidates.length,
-    regionMatchCount,
-    addressMatchCount: matches.length,
-    nameMatchCount: matches.filter(({ nameMatches }) => nameMatches).length,
-  });
-  return { matches, failure };
-}
-
-function hasPlaceLabel(place: PlaceDetails): boolean {
-  const label = place.name.trim();
-  return !!label && label !== place.id;
-}
-
-function invalidPlaceIdentity(report: Report) {
-  report({
-    stage: 'place',
-    outcome: 'rejected',
-    reason: 'place_details_identity',
-  });
-  return new TripCommandPlanError(
-    'lookup_invalid_response',
-    L('errors:places.error.venueDetailResponseFormatIncorrect'),
-  );
 }
 
 function missingPlace(stepId: TripCommandPlanStepId) {

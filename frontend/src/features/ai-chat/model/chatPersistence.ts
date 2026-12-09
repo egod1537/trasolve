@@ -54,7 +54,11 @@ export function readProductChat(
         (message.role !== 'user' && message.role !== 'assistant') ||
         typeof message.content !== 'string' ||
         !message.content.trim() ||
-        Array.from(message.content).length > CHAT_LIMITS.messageLength ||
+        (Array.from(message.content).length > CHAT_LIMITS.messageLength &&
+          !chatResponseSchema.shape.message.safeParse({
+            role: message.role,
+            content: message.content,
+          }).success) ||
         typeof message.createdAt !== 'number' ||
         !Number.isFinite(message.createdAt) ||
         typeof message.unread !== 'boolean' ||

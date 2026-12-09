@@ -179,25 +179,29 @@ export function Header({
                   >
                     {L('common:header.text.goServices')}
                   </button>
-                  <div
-                    className="header-profile-menu-divider"
-                    role="separator"
-                  />
-                  <button
-                    type="button"
-                    className="header-profile-menu-item is-danger"
-                    role="menuitem"
-                    disabled={loggingOut}
-                    onClick={() => void handleLogout()}
-                  >
-                    {loggingOut
-                      ? L('auth:accountSettingsModal.action.loggingOut')
-                      : L('common:action.signOut')}
-                  </button>
-                  {logoutFailed && (
-                    <p className="header-profile-menu-error" role="alert">
-                      {L('map:layerBulkActionBar.text.taskFailed')}
-                    </p>
+                  {!profile.demo && (
+                    <>
+                      <div
+                        className="header-profile-menu-divider"
+                        role="separator"
+                      />
+                      <button
+                        type="button"
+                        className="header-profile-menu-item is-danger"
+                        role="menuitem"
+                        disabled={loggingOut}
+                        onClick={() => void handleLogout()}
+                      >
+                        {loggingOut
+                          ? L('auth:accountSettingsModal.action.loggingOut')
+                          : L('common:action.signOut')}
+                      </button>
+                      {logoutFailed && (
+                        <p className="header-profile-menu-error" role="alert">
+                          {L('map:layerBulkActionBar.text.taskFailed')}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
               )}

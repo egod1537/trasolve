@@ -313,7 +313,7 @@ export class GeminiChatProvider implements ChatProvider {
           ? parseTripCommandPlanToolCall(calls[0])
           : null;
       const planText = plan === null ? '' : JSON.stringify(plan);
-      if (plan === null || planText.length > CHAT_LIMITS.messageLength) {
+      if (plan === null || planText.length > CHAT_LIMITS.tripPlanLength) {
         throw new GeminiChatProviderError(
           'malformed_response',
           'The Gemini tool call was not accepted.',

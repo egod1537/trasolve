@@ -32,7 +32,7 @@ export function TutorialReentry() {
           onClick={tutorial.restart}
         >
           {tutorial.progress.status === 'not-started'
-            ? L('common:hero.text.gettingStarted')
+            ? L('common:tutorial.action.start')
             : L('common:tutorial.action.restart')}
         </Button>
         {surveyFormUrl && (

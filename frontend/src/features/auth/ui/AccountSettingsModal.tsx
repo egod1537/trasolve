@@ -116,18 +116,22 @@ export function AccountSettingsModal({
         </p>
       )}
 
-      {logoutError && (
-        <p className="account-settings-note" role="alert">
-          {logoutError}
-        </p>
+      {!user.demo && (
+        <>
+          {logoutError && (
+            <p className="account-settings-note" role="alert">
+              {logoutError}
+            </p>
+          )}
+          <div className="account-settings-actions">
+            <Button variant="danger" loading={loggingOut} onClick={onLogout}>
+              {loggingOut
+                ? L('auth:accountSettingsModal.action.loggingOut')
+                : L('common:action.signOut')}
+            </Button>
+          </div>
+        </>
       )}
-      <div className="account-settings-actions">
-        <Button variant="danger" loading={loggingOut} onClick={onLogout}>
-          {loggingOut
-            ? L('auth:accountSettingsModal.action.loggingOut')
-            : L('common:action.signOut')}
-        </Button>
-      </div>
       <AccountConsentDetails userId={user.id} />
     </Dialog>
   );

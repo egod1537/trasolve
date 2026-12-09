@@ -5,12 +5,14 @@ import { serializeTripCommandPlanState } from '../ai-command/TripCommandPlanFing
 import { executePreparedTripCommandPlan } from '../ai-command/TripCommandPlanExecutor';
 import { canRetryTripPlanLookup } from '../ai-command/TripCommandPlanError';
 import type { TripCommandPlanParseResult } from '../ai-command/TripCommandPlanParser';
+import type { TripPlanPlaceAnswer } from '../ai-command/TripCommandPlanPlaceLookup';
 import {
   createTripPlanRecoveryReceipt,
   type TripPlanRecoveryReceipt,
 } from '../ai-command/tripPlanRecoveryReceipt';
 import { useTripState, useTripEditController } from '../hooks/useTrip';
 import { TripPlanChanges } from './TripPlanChanges';
+import { TripPlanPlaceChoices } from './TripPlanPlaceChoices';
 import { useTripPlanPreparation } from './useTripPlanPreparation';
 
 export function TripPlanAction({
@@ -35,6 +37,7 @@ export function TripPlanAction({
   const [busy, setBusy] = useState(false);
   const [awaitingRecovery, setAwaitingRecovery] = useState(false);
   const applyingRef = useRef(false);
+  const planRef = useRef<HTMLDivElement>(null);
   const [executionError, setExecutionError] = useState<string | null>(null);
   // Owned by the controller so it survives card close/reopen and re-renders.
   const unconfirmed =
@@ -60,8 +63,14 @@ export function TripPlanAction({
     preparationAttempt,
   );
   const choice = preparation?.choice;
-  const refinementQuery =
-    choice?.kind === 'refine' ? choice.query : choice?.refineQuery;
+  const choosePlace = (answer: TripPlanPlaceAnswer) => {
+    const region = planRef.current;
+    if (region?.contains(document.activeElement)) {
+      // Keep keyboard navigation in the plan when its selected control unmounts.
+      region.focus({ preventScroll: true });
+    }
+    choice?.select(answer);
+  };
   const prepared = unconfirmed ? null : preparation?.prepared;
   const parseError = !parsed.success
     ? parsed.error.kind === 'unsupported_operation'
@@ -73,6 +82,7 @@ export function TripPlanAction({
         )
     : undefined;
   const error = executionError ?? parseError ?? preparation?.error?.message;
+  const preparing = !unconfirmed && !prepared && !error && !choice;
   const failedOperation =
     parsed.success && preparation?.error?.stepId
       ? parsed.plan.operations.find(
@@ -148,60 +158,20 @@ export function TripPlanAction({
   };
   return (
     <div
+      ref={planRef}
       className="trip-ai-plan"
-      aria-busy={busy || (!prepared && !error && !choice)}
+      tabIndex={-1}
+      aria-busy={busy || preparing}
     >
-      {!prepared && !error && !busy && !choice && (
+      {preparing && !busy && (
         <p role="status">{L('common:routes.loadingLabel.pageLoading')}</p>
       )}
       {choice && (
-        <fieldset className="trip-ai-place-choices">
-          <legend>
-            {choice.kind === 'refine'
-              ? L('place:mapSearchToolbar.description.noSearchResults')
-              : L('common:action.select')}
-          </legend>
-          <p>{choice.name}</p>
-          {choice.kind !== 'refine' && (
-            <ul>
-              {choice.candidates.map((candidate) => (
-                <li key={candidate.id}>
-                  <button
-                    type="button"
-                    onClick={() => choice.select(candidate.id)}
-                  >
-                    {candidate.name}
-                    {candidate.address && <small>{candidate.address}</small>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {refinementQuery !== undefined && (
-            <form
-              key={refinementQuery}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const query = String(
-                  new FormData(event.currentTarget).get('query') ?? '',
-                );
-                choice.select(choice.kind === 'refine' ? query : { query });
-              }}
-            >
-              <input
-                name="query"
-                aria-label={L('place:mapSearchToolbar.ariaLabel.searchPlace')}
-                defaultValue={refinementQuery}
-                minLength={2}
-                maxLength={1024}
-                required
-              />
-              <Button type="submit">
-                {L('place:mapSearchToolbar.ariaLabel.search')}
-              </Button>
-            </form>
-          )}
-        </fieldset>
+        <TripPlanPlaceChoices
+          key={`${choice.stepId}:${choice.kind ?? 'place'}`}
+          choice={choice}
+          onSelect={choosePlace}
+        />
       )}
       {preparation?.error?.code === 'place_lookup_limit' && (
         <code>{NL('PLACE_LOOKUP_LIMIT')}</code>
@@ -247,6 +217,13 @@ export function TripPlanAction({
         </div>
       )}
       <div className="trip-plan-actions">
+        <Button
+          variant="ghost"
+          disabled={busy || awaitingRecovery}
+          onClick={onCancel}
+        >
+          {L('common:action.cancel')}
+        </Button>
         {!unconfirmed && canRetryTripPlanLookup(preparation?.error) && (
           <Button
             disabled={busy || status !== 'ready'}
@@ -257,16 +234,15 @@ export function TripPlanAction({
             {L('common:action.retry')}
           </Button>
         )}
-        <Button
-          variant="primary"
-          disabled={busy || !prepared || !!stale || status !== 'ready'}
-          onClick={() => void apply()}
-        >
-          {L('common:action.apply')}
-        </Button>
-        <Button disabled={busy || awaitingRecovery} onClick={onCancel}>
-          {L('common:action.cancel')}
-        </Button>
+        {prepared && (
+          <Button
+            variant="primary"
+            disabled={busy || !!stale || status !== 'ready'}
+            onClick={() => void apply()}
+          >
+            {L('common:action.apply')}
+          </Button>
+        )}
       </div>
     </div>
   );

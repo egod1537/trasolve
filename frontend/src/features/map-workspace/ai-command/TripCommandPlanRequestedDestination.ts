@@ -5,7 +5,7 @@ import {
 } from './TripCommandPlanDayCount';
 import {
   isValidItineraryDuration,
-  koreanItineraryDuration,
+  readKoreanItineraryDuration,
   readLocalizedItineraryRequest,
 } from './TripCommandPlanItineraryRequest';
 import {
@@ -13,6 +13,7 @@ import {
   isCountryLabel,
   mentionedCountries,
   mentionsEvidence,
+  normalizeEvidence,
   referredUserRequest,
 } from './TripCommandPlanIntentEvidence';
 
@@ -42,7 +43,7 @@ export function readExplicitTripRequest(
       /^(?:현재\s*)?(?:(?:이|빈|새)\s+)?(?:여행|일정|지도)에(?:다가)?\s+/u,
       '',
     );
-  const duration = koreanItineraryDuration.exec(korean);
+  const duration = readKoreanItineraryDuration(korean);
   if (
     !duration ||
     !isValidItineraryDuration(
@@ -58,7 +59,7 @@ export function readExplicitTripRequest(
     ? /^(?!.*(?:연결|제외하고|입력한|말한|순서대로|그대로))[^\d\n,;!?。]+$/u.test(
         leading,
       )
-      ? leading.replace(/(?:에서|\s+여행)$/u, '').trim()
+      ? leading.replace(/(?:에서|으로|\s+여행)$/u, '').trim()
       : undefined
     : /^\s*(?:간|짜리|동안)?\s+([^\d\n,;!?。]+?)\s+(?:여행|일정|계획)(?=\s|[을를]|$)/u
         .exec(trailing)?.[1]
@@ -96,16 +97,21 @@ export function resolveGroundedDestination(
   previous: string | undefined,
 ): RequestedDestination {
   const { city, country } = proposed;
+  const explicit = readExplicitTripRequest(latest);
+  const explicitMatch =
+    !!explicit &&
+    normalizeEvidence(explicit.destination) === normalizeEvidence(city);
   // An understood current destination cannot be replaced by an old one.
-  const source = mentionsEvidence(latest, city)
-    ? latest
-    : !readExplicitTripRequest(latest)
-      ? referredUserRequest(latest, previous, 'destination')
-      : undefined;
+  const source =
+    explicitMatch || mentionsEvidence(latest, city)
+      ? latest
+      : !explicit
+        ? referredUserRequest(latest, previous, 'destination')
+        : undefined;
   if (
     !source ||
     expresslyExcludes(latest, city) ||
-    !mentionsEvidence(source, city)
+    (!explicitMatch && !mentionsEvidence(source, city))
   ) {
     throw intentConflict();
   }

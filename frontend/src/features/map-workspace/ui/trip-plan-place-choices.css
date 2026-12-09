@@ -1,0 +1,116 @@
+.trip-ai-place-choices {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-map-overlay-ring);
+  border-radius: var(--radius-overlay);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+}
+
+.trip-ai-place-choices-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.trip-ai-place-choices-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  flex: none;
+  border-radius: var(--radius-control);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-foreground);
+}
+
+.trip-ai-place-choices-icon svg {
+  inline-size: 20px;
+  block-size: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.75;
+}
+
+.trip-ai-place-choices-header h4,
+.trip-ai-place-choices-header p {
+  margin: 0;
+}
+
+.trip-ai-place-choices-header h4 {
+  font-size: 14px;
+  font-weight: var(--font-weight-semibold);
+}
+
+.trip-ai-place-choices-header p {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.trip-ai-place-choices-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trip-ai-place-choice.ui-button {
+  display: flex;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-subtle);
+  line-height: 1.45;
+  text-align: start;
+}
+
+.trip-ai-place-choice.ui-button:hover {
+  border-color: var(--color-primary);
+  background: var(--color-accent-soft);
+}
+
+.trip-ai-place-choice-label {
+  display: grid;
+  min-inline-size: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.trip-ai-place-choice-label strong {
+  font-weight: var(--font-weight-semibold);
+}
+
+.trip-ai-place-choice-label small {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.trip-ai-place-choice-chevron {
+  inline-size: 7px;
+  block-size: 7px;
+  flex: none;
+  margin-inline: var(--space-1);
+  border-block-start: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  color: var(--color-text-muted);
+  transform: rotate(45deg);
+}
+
+.trip-ai-place-refinement {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.trip-ai-place-refinement input {
+  flex: 1 1 12ch;
+  min-inline-size: 0;
+}

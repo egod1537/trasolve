@@ -154,6 +154,7 @@ export async function prepareTripCommandPlan(
       options.userRequest,
       options.onDiagnostic,
     );
+    const stepIndexes = createStepIndexes(plan);
     const placeRequests =
       options.placeRequests ?? createTripPlanPlaceRequests(options.signal);
     const destination = await resolvePlanDestination(
@@ -165,7 +166,6 @@ export async function prepareTripCommandPlan(
       options.previousUserRequest,
       options.choosePlace,
     );
-    const stepIndexes = createStepIndexes(plan);
     const stepResultKinds = new Map<
       TripCommandPlanStepId,
       TripCommandPlanResultKind | null
@@ -350,6 +350,16 @@ function validateDayScope(
   if (!only && !firstUnchanged) {
     return;
   }
+  if (
+    only &&
+    (only > before.days.length ||
+      after.days.length !== before.days.length ||
+      after.title !== before.title ||
+      after.startDate !== before.startDate ||
+      after.endDate !== before.endDate)
+  ) {
+    throw intentConflict();
+  }
   const changed = before.days.some((day, index) => {
     const protectedDay =
       (firstUnchanged && index === 0) || (only && index + 1 !== only);
@@ -361,7 +371,7 @@ function validateDayScope(
           serializeTripCommandPlanState({ ...before, days: [next] }))
     );
   });
-  if (changed || (only && after.days.length !== before.days.length)) {
+  if (changed) {
     throw intentConflict();
   }
 }

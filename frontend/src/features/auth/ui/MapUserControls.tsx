@@ -348,20 +348,22 @@ export function MapUserControls({
                     {L('auth:accountSettingsModal.title.accountSettings')}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="map-user-menu-item is-danger"
-                  role="menuitem"
-                  disabled={loggingOut}
-                  onClick={() => void leaveWorkspace('logout')}
-                >
-                  <LogoutIcon />
-                  <span>
-                    {loggingOut
-                      ? L('auth:accountSettingsModal.action.loggingOut')
-                      : L('common:action.signOut')}
-                  </span>
-                </button>
+                {!state.user.demo && (
+                  <button
+                    type="button"
+                    className="map-user-menu-item is-danger"
+                    role="menuitem"
+                    disabled={loggingOut}
+                    onClick={() => void leaveWorkspace('logout')}
+                  >
+                    <LogoutIcon />
+                    <span>
+                      {loggingOut
+                        ? L('auth:accountSettingsModal.action.loggingOut')
+                        : L('common:action.signOut')}
+                    </span>
+                  </button>
+                )}
               </>
             ) : (
               <button

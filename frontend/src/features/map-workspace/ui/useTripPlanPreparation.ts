@@ -1,9 +1,8 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
-import {
-  placeAutocompleteRequestSchema,
-  type Trip,
-  type TripCommandPlan,
-  type TripCommandPlanValidationError,
+import type {
+  Trip,
+  TripCommandPlan,
+  TripCommandPlanValidationError,
 } from '@trasolve/shared';
 import { isDebugMode } from '@/shared/config/debugMode';
 import { L } from '@/shared/i18n';
@@ -107,19 +106,16 @@ export function useTripPlanPreparation(
       const selectionKey = JSON.stringify([
         offer.kind ?? 'place',
         offer.stepId,
-        offer.kind === 'refine' ? offer.query : offer.name,
-        offer.kind === 'refine' ? undefined : offer.refineQuery,
+        offer.name,
+        offer.refinement?.query,
       ]);
       const isValid = (value: TripPlanPlaceAnswer) => {
         if (offer.kind === 'refine') {
-          return placeAutocompleteRequestSchema.shape.input.safeParse(value)
-            .success;
+          return typeof value === 'string' && offer.refinement.canSearch(value);
         }
         return typeof value === 'string'
           ? offer.candidates.some((candidate) => candidate.id === value)
-          : offer.refineQuery !== undefined &&
-              placeAutocompleteRequestSchema.shape.input.safeParse(value.query)
-                .success;
+          : !!offer.refinement?.canSearch(value.query);
       };
       const previous = selections.get(selectionKey);
       if (current() && previous !== undefined && isValid(previous)) {

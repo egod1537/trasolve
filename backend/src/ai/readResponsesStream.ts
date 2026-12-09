@@ -72,6 +72,7 @@ export async function readResponsesStream(
   model: string,
   options: ChatStreamOptions,
   messages: readonly { content: string }[],
+  allowLongTripPlan = false,
 ): Promise<ChatResponse> {
   if (
     !response.body ||
@@ -80,6 +81,9 @@ export async function readResponsesStream(
     throw new Error('Expected a Responses SSE stream');
   }
   let content = '';
+  const contentLimit = allowLongTripPlan
+    ? CHAT_LIMITS.tripPlanLength
+    : CHAT_LIMITS.messageLength;
   let summary = '';
   const completedOutputItems: OpenWebUIOutputItem[] = [];
   for await (const data of readSseData(response.body, new TextDecoder())) {
@@ -95,11 +99,17 @@ export async function readResponsesStream(
     if (event.type === 'response.output_item.done') {
       completedOutputItems.push(openWebUIOutputItemSchema.parse(event.item));
     } else if (event.type === 'response.output_text.delta' && event.delta) {
+      const preview = event.delta.slice(
+        0,
+        Math.max(0, CHAT_LIMITS.messageLength - content.length),
+      );
       content += event.delta;
-      if (content.length > CHAT_LIMITS.messageLength) {
+      if (content.length > contentLimit) {
         throw new Error('Chat response exceeds the size limit');
       }
-      options.onEvent({ type: 'text', text: event.delta });
+      if (preview) {
+        options.onEvent({ type: 'text', text: preview });
+      }
     } else if (
       event.type === 'response.reasoning_summary_text.delta' &&
       event.delta
@@ -116,6 +126,9 @@ export async function readResponsesStream(
         ? completedOutputItems
         : result.output;
       const finalText = extractAssistantText(output);
+      if (finalText.length > contentLimit) {
+        throw new Error('Chat response exceeds the size limit');
+      }
       const webImages = extractWebImages(output);
       recordChatUsage(
         result.model,

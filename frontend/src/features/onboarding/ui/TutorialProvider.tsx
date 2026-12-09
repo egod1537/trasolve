@@ -24,6 +24,7 @@ type Props = {
   enabled: boolean;
   debug: boolean;
   demo: boolean;
+  autoStartOnCreate: boolean;
   children: ReactNode;
 };
 
@@ -32,6 +33,7 @@ export function TutorialProvider({
   enabled,
   debug,
   demo,
+  autoStartOnCreate,
   children,
 }: Props) {
   const [mode, updateMode] = useState(() => resolveTutorialMode(debug));
@@ -41,6 +43,7 @@ export function TutorialProvider({
   const [progress, setProgress] = useState(initialTutorialProgress);
   const progressRef = useRef(progress);
   const preview = useRef(false);
+  const startOnCreate = autoStartOnCreate && mode !== 'off';
 
   const begin = useCallback(
     (initial: TutorialProgress | null, nextMode: TutorialMode) => {
@@ -112,20 +115,30 @@ export function TutorialProvider({
 
   const created = useCallback(
     (tripId: string) => {
+      const current = progressRef.current;
       if (
-        active &&
-        progressRef.current.step === 'create' &&
-        progressRef.current.status === 'in-progress'
+        activeRef.current &&
+        current.step === 'create' &&
+        current.status === 'in-progress'
       ) {
-        update({
-          ...progressRef.current,
-          tripId,
-          step: 'days',
-          status: 'in-progress',
-        });
+        update({ ...current, tripId, step: 'days' });
+        return;
       }
+      if (!startOnCreate) {
+        return;
+      }
+      preview.current = mode === 'always';
+      update({
+        ...initialTutorialProgress(),
+        tripId,
+        step: 'days',
+        status: 'in-progress',
+      });
+      setRun((value) => value + 1);
+      setActive(true);
+      activeRef.current = true;
     },
-    [active, update],
+    [mode, startOnCreate, update],
   );
 
   const completeStep = useCallback(

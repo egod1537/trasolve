@@ -95,7 +95,11 @@ export function englishCount(value: string | undefined): number {
   if (/^\d+$/u.test(value)) {
     return Number(value);
   }
-  const index = englishCounts.indexOf(value.toLowerCase());
+  const word = value.toLowerCase();
+  if (word === 'zero') {
+    return 0;
+  }
+  const index = englishCounts.indexOf(word);
   return index < 0 ? NaN : index + 1;
 }
 

@@ -10,6 +10,18 @@ const normalizePlaceText = (value: string): string =>
     .replace(/[\p{P}\p{Z}\s]+/gu, ' ')
     .trim();
 
+export function normalizePlaceSearchQuery(value: string): string {
+  return value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
+}
+
+export function matchesPlaceIdentity(
+  place: PlaceDetails,
+  requestedId: string,
+): boolean {
+  const label = place.name.trim();
+  return place.id === requestedId && !!label && label !== requestedId;
+}
+
 export const normalizePlaceLabel = (value: string): string =>
   normalizePlaceText(value).split(' ').sort().join(' ');
 

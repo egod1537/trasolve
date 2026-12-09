@@ -174,7 +174,8 @@
     "action": {
       "finish": "Finish tutorial",
       "restart": "Restart tutorial",
-      "skip": "Leave tutorial"
+      "skip": "Leave tutorial",
+      "start": "Start tutorial"
     },
     "addPlace": {
       "description": "When Seoul Station's details open, choose Add to itinerary. Seoul Station will be added to the layer you just created.",

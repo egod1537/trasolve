@@ -1,4 +1,4 @@
-import { CHAT_LIMITS } from '@trasolve/shared';
+import { CHAT_LIMITS, type ChatRequest } from '@trasolve/shared';
 import { sendChat } from '../api/chat';
 import { waitForDebugDelay, type DebugDelayCommand } from './debugDelay';
 import type { ThreadRequestHandle } from './useThreadRequests';
@@ -35,8 +35,13 @@ export async function sendChatSubmission(
     userMessages.at(-2)?.content,
   );
   const systemMessages = preamble?.systemMessages ?? [];
-  const conversationSlots = CHAT_LIMITS.messages - systemMessages.length;
-  if (conversationSlots < 1) {
+  const requestWithContext: ChatRequest = {
+    messages: [...systemMessages],
+    ...(options.model ? { model: options.model } : {}),
+    ...(preamble?.tools ? { tools: preamble.tools } : {}),
+  };
+  const history = fitConversationHistory(requestWithContext, messages);
+  if (!history.length) {
     throw new Error(
       options.L(
         'ai:mapAiPanel.submitMessage.error.answerCouldNotBeRetrievedTry',
@@ -46,11 +51,8 @@ export async function sendChatSubmission(
   signal.throwIfAborted();
   const result = await (options.sendRequest ?? sendChat)(
     {
-      messages: systemMessages.length
-        ? [...systemMessages, ...messages.slice(-conversationSlots)]
-        : messages,
-      ...(options.model ? { model: options.model } : {}),
-      ...(preamble?.tools ? { tools: preamble.tools } : {}),
+      ...requestWithContext,
+      messages: [...systemMessages, ...history],
     },
     signal,
     threadId,
@@ -58,4 +60,26 @@ export async function sendChatSubmission(
   log('SEND_CHAT_RESOLVED');
   signal.throwIfAborted();
   return { result, context: preamble?.context };
+}
+
+function fitConversationHistory(
+  preamble: ChatRequest,
+  messages: SubmittedMessages,
+): SubmittedMessages {
+  const encoder = new TextEncoder();
+  const size = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+  let remaining = CHAT_LIMITS.bodyBytes - size(preamble);
+  let start = messages.length;
+  const slots = CHAT_LIMITS.messages - preamble.messages.length;
+  const earliest = Math.max(0, messages.length - slots);
+  while (start > earliest) {
+    // Reserve one byte for the separator between messages in the JSON array.
+    const bytes = size(messages[start - 1]) + 1;
+    if (bytes > remaining) {
+      break;
+    }
+    remaining -= bytes;
+    start--;
+  }
+  return messages.slice(start);
 }

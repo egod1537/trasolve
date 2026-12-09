@@ -1,38 +1,57 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { DemoStatus } from '@trasolve/shared';
 import { withMobileLayout } from '@/shared/config/mobileLayout';
 import { isDebugGuestMode } from './debugGuestMode';
 import { isDemoModeRequested, withDemoRequest } from './demoRequest';
+import type { CurrentUserState } from './useCurrentUser';
 
 export function useDemoMapEntry(
-  signedOut: boolean,
+  state: CurrentUserState,
   status: DemoStatus | null,
-  login: (
-    returnTo: string,
-    options: { requested: boolean; reset?: boolean },
-  ) => Promise<void>,
+  login: (reset: boolean) => Promise<boolean>,
+  reviewPreviousActivity: boolean,
 ) {
-  const requested = isDemoModeRequested();
-  const available = requested && status?.available === true;
-  const enter = useCallback(() => {
-    void login(window.location.pathname + window.location.search, {
-      requested,
-    });
-  }, [login, requested]);
+  const [reviewHistory, setReviewHistory] = useState<boolean | null>(null);
+  const signedOut = state.status === 'signed-out';
+  const user = state.status === 'signed-in' ? state.user : null;
+  const activeDemo = user?.demo === true;
+  const available =
+    isDemoModeRequested() &&
+    status?.available === true &&
+    (signedOut || activeDemo || user?.loginProvider === 'local');
+  const needsChoice =
+    available &&
+    (reviewHistory ?? (reviewPreviousActivity && status.hasPreviousActivity));
+  // Changes made after entry should only affect the next visit.
+  if (available && reviewHistory === null) {
+    setReviewHistory(needsChoice);
+  }
+  const needsLogin = available && !activeDemo;
+
+  const enter = useCallback(
+    async (reset = false) => {
+      if ((activeDemo && !reset) || (await login(reset))) {
+        setReviewHistory(false);
+      }
+    },
+    [activeDemo, login],
+  );
 
   useEffect(() => {
-    if (!signedOut) {
+    if (needsChoice) {
       return;
     }
-    if (available) {
-      enter();
-      return;
+    if (needsLogin) {
+      void login(false);
+    } else if (!available && signedOut) {
+      goToLanding();
     }
-    const landingPath = isDebugGuestMode(window.location.search)
-      ? '/?debug=1'
-      : '/';
-    window.location.replace(withMobileLayout(withDemoRequest(landingPath)));
-  }, [available, enter, signedOut]);
+  }, [available, login, needsChoice, needsLogin, signedOut]);
 
-  return signedOut && available ? enter : undefined;
+  return { needsChoice, needsLogin, enter, cancel: goToLanding };
+}
+
+function goToLanding(): void {
+  const path = isDebugGuestMode(window.location.search) ? '/?debug=1' : '/';
+  window.location.replace(withMobileLayout(withDemoRequest(path)));
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CHAT_LIMITS } from '../constants/chat.js';
+import { readChatAssistantDocument } from '../domain/chatAssistantDocument.js';
 import { tripCommandPlanSchema } from './tripCommandPlan.js';
 
 export const chatRoleSchema = z.enum(['system', 'user', 'assistant']);
@@ -20,10 +21,35 @@ export const chatWebImageSchema = z.strictObject({
   caption: z.string().trim().min(1).max(500).optional(),
 });
 
-export const chatMessageSchema = z.strictObject({
-  role: chatRoleSchema,
-  content: z.string().trim().min(1).max(CHAT_LIMITS.messageLength),
+const ordinaryContent = z.string().trim().min(1).max(CHAT_LIMITS.messageLength);
+const assistantMessageSchema = z.strictObject({
+  role: z.literal('assistant'),
+  content: z.union([
+    ordinaryContent,
+    z
+      .string()
+      .trim()
+      .min(CHAT_LIMITS.messageLength + 1)
+      .max(CHAT_LIMITS.tripPlanLength)
+      .refine((content) => {
+        const document = readChatAssistantDocument(content, true);
+        if (document.kind !== 'proposal') {
+          return false;
+        }
+        try {
+          return tripCommandPlanSchema.safeParse(JSON.parse(document.json))
+            .success;
+        } catch {
+          return false;
+        }
+      }),
+  ]),
 });
+
+export const chatMessageSchema = z.union([
+  z.strictObject({ role: chatRoleSchema, content: ordinaryContent }),
+  assistantMessageSchema,
+]);
 
 export const chatRequestSchema = z.strictObject({
   messages: z.array(chatMessageSchema).min(1).max(CHAT_LIMITS.messages),
@@ -38,7 +64,7 @@ export const chatRequestSchema = z.strictObject({
 
 export const chatResponseSchema = z.strictObject({
   model: z.string().trim().min(1),
-  message: chatMessageSchema.extend({ role: z.literal('assistant') }),
+  message: assistantMessageSchema,
   webImages: z.array(chatWebImageSchema).max(CHAT_LIMITS.webImages).optional(),
   followUps: z.array(z.string().trim().min(1).max(160)).max(3).optional(),
   summary: z.string().max(8000).optional(),

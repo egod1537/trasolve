@@ -37,6 +37,7 @@ const chatInputSchema = z.strictObject({
   messages: z.array(chatMessageSchema).min(1),
   webSearch: z.boolean().optional(),
   maxOutputTokens: z.number().int().min(1).max(4096).optional(),
+  allowLongTripPlan: z.boolean().optional(),
 });
 
 const modelsResponseSchema = z.object({
@@ -282,7 +283,13 @@ export class OpenWebUIClient {
       'chat',
       options.signal,
       (response) =>
-        readResponsesStream(response, request.model, options, request.messages),
+        readResponsesStream(
+          response,
+          request.model,
+          options,
+          request.messages,
+          request.allowLongTripPlan,
+        ),
     );
   }
 

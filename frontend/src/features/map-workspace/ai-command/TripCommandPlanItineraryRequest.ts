@@ -1,8 +1,41 @@
 import { TRIP_MAX_DAYS } from '@trasolve/shared';
 import { englishCount, japaneseCount } from './TripCommandPlanDayAddition';
 
-export const koreanItineraryDuration =
-  /(?:(\d+)\s*박\s*)?(\d+)\s*일(?!차)(?=\s|간|짜리|동안|여행|일정|계획|$)/u;
+export function readKoreanItineraryDuration(text: string) {
+  const durations = text.matchAll(
+    /(?:(\d+)\s*박\s*)?(\d+)\s*일(?!차)(?=\s|간|짜리|동안|여행|일정|계획|[,.!?。]|$)/gu,
+  );
+  return [...durations].find(
+    ({ index }) => !/\d+\s*월\s*$/u.test(text.slice(0, index)),
+  );
+}
+
+export function readKoreanDateRanges(text: string) {
+  return Array.from(
+    text.matchAll(
+      /(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*(?:일\s*부터\s*(\d{1,2})\s*일\s*까지|일?\s*[-~–〜]\s*(\d{1,2})\s*일(?!간))/gu,
+    ),
+    (match) => {
+      // For a range within one month, an unspecified year may be a leap year.
+      const year = Number(match[1] ?? 2024);
+      const month = Number(match[2]);
+      const first = Number(match[3]);
+      const last = Number(match[4] ?? match[5]);
+      const end = new Date(Date.UTC(year, month - 1, last));
+      const valid =
+        month >= 1 &&
+        month <= 12 &&
+        first >= 1 &&
+        first <= last &&
+        end.getUTCMonth() === month - 1;
+      return {
+        start: match.index,
+        end: match.index + match[0].length,
+        days: valid ? last - first + 1 : 0,
+      };
+    },
+  );
+}
 
 type ItineraryRequest = {
   days: number;

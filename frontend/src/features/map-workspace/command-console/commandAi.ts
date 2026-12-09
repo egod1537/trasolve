@@ -32,7 +32,7 @@ export function commandAiInstructions(
 ): string[] {
   const introduction = [
     allowPlan
-      ? 'Use TripCommandPlan for every itinerary edit it supports, whether the request takes one operation or several. A single connection mode change uses set_polyline_mode. The workspace format is for actions outside TripCommandPlan.'
+      ? 'Use TripCommandPlan for every itinerary edit it supports, whether the request takes one operation or several. When a place lookup is part of an itinerary edit, use an add_place operation with a search source in the same plan. Use find for standalone lookups. A single connection mode change uses set_polyline_mode. The workspace format is for actions outside TripCommandPlan.'
       : 'In this console, propose one workspace_command per answer. Do not return a TripCommandPlan. For multi-step requests propose the next command, then wait for the user to apply it and ask to continue.',
     'To propose a workspace command, return ONLY JSON: {"kind":"workspace_command","command":{"name":"find","args":{"query":"exact place name"}}}.',
     'The client validates arguments and the current trip snapshot before the user applies a proposal. Never claim an operation has executed. Use read commands to request lookups; never invent place IDs or coordinates. No prefix such as > or / is used in the user console.',
